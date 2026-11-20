@@ -253,19 +253,48 @@ fn a_kustomization_merely_reconciling_is_a_NOTE_not_a_failure() {
     let mut r = Report::default();
     check_flux(&k, &mut r);
     assert!(r.failures.is_empty(), "progressing is not broken");
-    // BOTH lines, and that is the Python's actual contract rather than an
-    // oversight: the per-item note explains WHICH one is mid-flight, and the
-    // summary still fires because nothing landed in `bad`. This assertion was
-    // written expecting only the first, and the test caught the difference
-    // between what I assumed and what the reference implementation does —
-    // which is the entire job of a differential port.
+    // ONE line. The port first copied the Python's two (a per-item note plus
+    // the summary), and every mid-rollout run then published more
+    // "invariants" than the platform has: 22 of 22 instead of 19.
     assert_eq!(
         r.notes,
-        vec![
-            "flux: apps reconciling (Progressing)",
-            "flux: 1 kustomizations reconciling"
-        ]
+        vec!["flux: 1 kustomizations reconciling (1 mid-reconcile: apps (Progressing))"]
     );
+}
+
+#[test]
+fn the_flux_check_is_ONE_invariant_in_every_state() {
+    // The published count is lines. Whatever Flux is doing, this check must
+    // contribute exactly one, or the count moves with the weather.
+    let k = |states: &[(&str, &str, &str)]| {
+        json!({"items": states.iter().map(|(n, s, why)| json!({
+            "metadata": {"name": n},
+            "status": {"conditions": [{"type": "Ready", "status": s, "reason": why}]}
+        })).collect::<Vec<_>>()})
+    };
+    let cases = [
+        k(&[
+            ("a", "True", "ReconciliationSucceeded"),
+            ("b", "True", "ReconciliationSucceeded"),
+        ]),
+        k(&[
+            ("a", "False", "DependencyNotReady"),
+            ("b", "False", "DependencyNotReady"),
+        ]),
+        k(&[
+            ("a", "False", "ReconciliationFailed"),
+            ("b", "False", "Progressing"),
+        ]),
+        k(&[
+            ("a", "Unknown", "Progressing"),
+            ("b", "True", "ReconciliationSucceeded"),
+        ]),
+    ];
+    for c in &cases {
+        let mut r = Report::default();
+        check_flux(c, &mut r);
+        assert_eq!(r.notes.len() + r.failures.len(), 1, "{c}");
+    }
 }
 
 #[test]

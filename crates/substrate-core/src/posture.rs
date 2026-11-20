@@ -292,9 +292,16 @@ const PROGRESSING: &[&str] = &[
 /// missing Ready condition is NOT tolerated: absent is not the same as healthy,
 /// and treating it as healthy is how a Kustomization that never started looks
 /// fine.
+///
+/// ONE line, whatever the state. The published count is a count of lines, and
+/// this check once added a line per Kustomization that was mid-reconcile: a run
+/// during a rollout reported "22 of 22 invariants hold" against the usual 19,
+/// on the public site, with nothing added to the platform. Which ones are in
+/// flight is detail inside the line, never another line.
 pub fn check_flux(kustomizations: &Value, r: &mut Report) {
     let all = items(kustomizations);
     let mut bad: Vec<String> = Vec::new();
+    let mut moving: Vec<String> = Vec::new();
     for k in all {
         let name = name_of(k);
         let ready = k
@@ -311,7 +318,7 @@ pub fn check_flux(kustomizations: &Value, r: &mut Report) {
                 if status != "True" {
                     let reason = c.get("reason").and_then(Value::as_str).unwrap_or("");
                     if PROGRESSING.contains(&reason) || status == "Unknown" {
-                        r.note(format!("flux: {name} reconciling ({reason})"));
+                        moving.push(format!("{name} ({reason})"));
                     } else {
                         bad.push(format!("{name} ({reason})"));
                     }
@@ -321,8 +328,15 @@ pub fn check_flux(kustomizations: &Value, r: &mut Report) {
     }
     if !bad.is_empty() {
         r.fail(format!("Flux Kustomizations not Ready: {}", bad.join(", ")));
-    } else {
+    } else if moving.is_empty() {
         r.note(format!("flux: {} kustomizations reconciling", all.len()));
+    } else {
+        r.note(format!(
+            "flux: {} kustomizations reconciling ({} mid-reconcile: {})",
+            all.len(),
+            moving.len(),
+            moving.join(", ")
+        ));
     }
 }
 
