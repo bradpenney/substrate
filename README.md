@@ -1,30 +1,15 @@
-# substrate
+# Invariant Platform: the provisioner
 
+This repository builds, rolls and rebuilds the [Invariant Platform](https://invariant-platform.io) cluster, and runs the nightly posture check whose result the site publishes. Every member of the organization can read it.
 
-[![tests](https://img.shields.io/github/actions/workflow/status/bradpenney/substrate/test.yaml?branch=main&label=tests&logo=rust&logoColor=white)](https://github.com/bradpenney/substrate/actions/workflows/test.yaml)
-[![release](https://img.shields.io/github/v/release/bradpenney/substrate?label=release&logo=github&logoColor=white)](https://github.com/bradpenney/substrate/releases)
-[![release build](https://img.shields.io/github/actions/workflow/status/bradpenney/substrate/release.yaml?label=signed%20%C2%B7%20SBOM%20%C2%B7%20SLSA&logo=sigstore&logoColor=white)](https://github.com/bradpenney/substrate/actions/workflows/release.yaml)
-[![shellcheck](https://img.shields.io/badge/shellcheck-style%20clean-4EAA25?logo=gnubash&logoColor=white)](https://github.com/bradpenney/substrate/actions/workflows/test.yaml)
-[![rebuild](https://img.shields.io/badge/destroy%20%26%20rebuild-compared%20field%20by%20field-success)](#the-gate)
-[![SELinux](https://img.shields.io/badge/SELinux-enforcing-success)](#security-posture)
-[![kairos bump](https://img.shields.io/github/actions/workflow/status/bradpenney/substrate/bump-kairos.yaml?branch=main&label=kairos%20bump&logo=githubactions&logoColor=white)](https://github.com/bradpenney/substrate/actions/workflows/bump-kairos.yaml)
-[![flux bump](https://img.shields.io/github/actions/workflow/status/bradpenney/substrate/bump-flux-operator.yaml?branch=main&label=flux%20bump&logo=flux&logoColor=white)](https://github.com/bradpenney/substrate/actions/workflows/bump-flux-operator.yaml)
-[![k0s](https://img.shields.io/badge/k0s-1.36-0F1689?logo=kubernetes&logoColor=white)](https://k0sproject.io)
-[![Kairos](https://img.shields.io/badge/Kairos-v4.2.0-6E4AFF)](https://kairos.io)
-[![Flux](https://img.shields.io/badge/GitOps-Flux%20via%20OCI-5468FF?logo=flux&logoColor=white)](https://fluxcd.io)
-[![Rust](https://img.shields.io/badge/Rust-1.98%20%C2%B7%20static%20musl-000000?logo=rust&logoColor=white)](crates/)
-[![rustfmt](https://img.shields.io/badge/rustfmt-clean-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
-[![clippy](https://img.shields.io/badge/clippy-warnings%20are%20errors-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
-[![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+It provisions a five-node [k0s](https://k0sproject.io) cluster across two bare-metal KVM hypervisors, from bare metal to a cluster Flux is already reconciling, with no manual step in between. The build is one static Rust binary, and every output it produces was proven against a reference implementation before that reference was retired: the thing that rebuilds the cluster has already rebuilt it, byte for byte.
 
-Provisions a five-node [k0s](https://k0sproject.io) cluster across two
-bare-metal KVM hypervisors, from bare metal to a cluster Flux is already
-reconciling — with no manual step in between.
+## For members
 
-The distinctive thing here is not the cluster. It is that the build exists as
-**one static binary whose every output was proven against a reference
-implementation before that reference was retired** — so the thing that
-rebuilds the cluster is the thing that has already rebuilt it, byte for byte.
+- **Start with** `crates/substrate-core/src/posture.rs` (the checks behind every nightly line on the public site) or `crates/substrate-core/src/architecture.rs` (the model gate and the diagrams on the members architecture page).
+- **To contribute**, fork this repository, push a branch to your fork and open a pull request. The operator reviews it before it merges.
+- **Nothing here deploys on merge.** A change reaches a hypervisor only as a signed release from the one release workflow, installed by a command the operator runs.
+- **The command is still called `substrate`.** It becomes `invariant` with the move of releases into this organization (ADR-198, ADR-211); until then, releases are published from the original repository.
 
 ## Proven, then archived
 
