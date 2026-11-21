@@ -1,0 +1,14 @@
+# gitleaks configuration (test.yaml's `secrets` job). The default rules, plus
+# the narrowest exceptions that keep known test data from failing the scan.
+[extend]
+useDefault = true
+
+# tests/golden/ holds the provisioner's rendered output for
+# tests/fixtures/site.yml, a public fixture. Its pull secret decodes to user
+# "example", token "fake-ghcr-token". Goldens are regenerated whenever a render
+# changes, so a per-commit fingerprint would fail again on the next one; the
+# path is the stable thing to name. A golden must never be rendered from a
+# real site.yml (ADR-012 keeps that file out of the repository).
+[[allowlists]]
+description = "Goldens render the public test fixture, not a real site.yml"
+paths = ['''^tests/golden/''']
