@@ -1373,7 +1373,7 @@ fn three_replicas_on_three_nodes_of_ONE_hypervisor_fails() {
     assert_eq!(
         r.failures,
         [
-            "storage wanderer/garmin-sync-state: replicas on 1 of 2 hypervisors — losing one machine could lose this volume"
+            "storage wanderer/garmin-sync-state: replicas on 1 of 2 hypervisors, so losing one machine could lose this volume"
         ]
     );
     assert!(
