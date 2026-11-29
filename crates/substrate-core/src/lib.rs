@@ -98,6 +98,44 @@ pub fn validate(cfg: &config::SiteConfig) -> Result<()> {
         );
     }
 
+    // The audit log needs a directory of its own (bug-251). Since Kairos
+    // v4.7.0 kube-apiserver runs as the `kube-apiserver` user, and the node's
+    // boot step gives that user the log's directory. A shared directory would
+    // hand k0s's data, the system log tree or /etc to the API server.
+    if let Some(dir) = cfg
+        .api_hardening
+        .audit_log_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && *p != "-")
+        .map(|p| {
+            std::path::Path::new(p)
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default()
+        })
+    {
+        const SHARED: &[&str] = &[
+            "",
+            "/",
+            "/etc",
+            "/var",
+            "/var/lib",
+            "/var/lib/k0s",
+            "/var/log",
+            "/tmp",
+            "/usr",
+            "/usr/local",
+        ];
+        if SHARED.contains(&dir.as_str()) || dir.starts_with("/etc/") {
+            anyhow::bail!(
+                "site.yml: api_hardening.audit_log_path puts the audit log in {dir:?}, a shared \
+                 directory. kube-apiserver runs unprivileged and is given the log's directory, so \
+                 give it one of its own, e.g. /var/log/kube-apiserver/audit.log (bug-251)"
+            );
+        }
+    }
+
     // A hypervisor the tooling runs ON has no ssh_target, so nothing else
     // carries an address its PEER could use — and the nightly-update health
     // check needs exactly that. Catch it here rather than at 03:00.

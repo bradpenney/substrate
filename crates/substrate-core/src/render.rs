@@ -791,6 +791,7 @@ stages:
     out.push_str(&flux.oci_tag);
     out.push_str("\n                path: clusters/homelab");
     out.push_str(&sync_pull_secret);
+    out.push_str(&apiserver_access_yaml(cfg));
     out.push_str("\n  network:\n");
     out.push_str(&storage_prepare_yaml);
     out.push_str(
@@ -814,4 +815,59 @@ stages:
 "#,
     );
     out
+}
+
+/// Let kube-apiserver read its own configuration when it runs unprivileged
+/// (bug-251).
+///
+/// k0s runs kube-apiserver as the `kube-apiserver` user WHEN THAT USER
+/// EXISTS, and as root when it does not (`users.LookupUID`, falling back to
+/// root). Kairos v4.4.0 ships no such user, so the API server ran as root and
+/// could read `/etc/k0s/encryption.yaml` at 0600. Kairos v4.7.0 ships the
+/// user; the API server dropped to it, could not open the encryption key, and
+/// exited on every start ("open /etc/k0s/encryption.yaml: permission
+/// denied"), so a 1.37 node never joined.
+///
+/// Running unprivileged is the better state, so this keeps it: the key goes to
+/// `root:kube-apiserver 0640` (still unreadable by anything else), and the
+/// audit log gets a directory of its own that the user owns. Only when the
+/// group exists: on an image without it the API server runs as root and
+/// nothing changes. Emitted as a second `initramfs` item, after the files it
+/// adjusts are written, and re-run on every boot like every stage.
+fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
+    let audit_dir = cfg
+        .api_hardening
+        .audit_log_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && *p != "-")
+        .and_then(|p| std::path::Path::new(p).parent())
+        .map(|d| d.display().to_string());
+    let has_key = cfg
+        .api_hardening
+        .secrets_encryption_key
+        .as_deref()
+        .is_some_and(|k| !k.trim().is_empty());
+    if audit_dir.is_none() && !has_key {
+        return String::new();
+    }
+    let mut owned = String::new();
+    let mut fallback = String::new();
+    if has_key {
+        owned.push_str(
+            "\n            chgrp kube-apiserver /etc/k0s/encryption.yaml\n            chmod 0640 /etc/k0s/encryption.yaml",
+        );
+    }
+    if let Some(d) = &audit_dir {
+        owned.push_str(&format!(
+            "\n            install -d -o kube-apiserver -g kube-apiserver -m 0750 {d}"
+        ));
+        fallback.push_str(&format!("\n            install -d -m 0750 {d}"));
+    }
+    if fallback.is_empty() {
+        fallback.push_str("\n            :");
+    }
+    format!(
+        "\n    - name: kube-apiserver reads its own configuration (bug-251)\n      commands:\n        - |\n          set -e\n          if getent group kube-apiserver >/dev/null 2>&1; then{owned}\n          else{fallback}\n          fi"
+    )
 }

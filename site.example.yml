@@ -138,12 +138,14 @@ api_hardening:
   # Only then can the old key be dropped.
   secrets_encryption_key: "REPLACE-ME-32-random-bytes-base64"
 
-  # Audit log destination: a FILE under the persistent k0s data directory,
-  # rotated by the apiserver (100 MB × 5). Not "-" (stdout): stdout is the
-  # k0s supervisor's pipe, and a supervisor whose journald falls behind holds
-  # the whole stream in memory until the node runs out of it. The path must
-  # be writable on an immutable OS; /var/lib/k0s is where k0s already writes.
-  audit_log_path: "/var/lib/k0s/audit.log"
+  # Audit log destination: a FILE in a directory of its own, rotated by the
+  # apiserver (100 MB × 5). Not "-" (stdout): stdout is the k0s supervisor's
+  # pipe, and a supervisor whose journald falls behind holds the whole stream
+  # in memory until the node runs out of it. The path must be persistent on
+  # an immutable OS (/var/log is), and its directory must be dedicated: since
+  # Kairos v4.7.0 kube-apiserver runs as the `kube-apiserver` user, and the
+  # node's boot step gives that user this directory (bug-251).
+  audit_log_path: "/var/log/kube-apiserver/audit.log"
   audit_log_maxage: "30"
 
 # --- posture check (ADR-073) ---

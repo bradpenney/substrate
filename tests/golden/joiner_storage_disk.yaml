@@ -49,7 +49,7 @@ stages:
                   audit-log-maxage: "30"
                   audit-log-maxbackup: "5"
                   audit-log-maxsize: "100"
-                  audit-log-path: "/var/log/k0s/audit.log"
+                  audit-log-path: "/var/log/kube-apiserver/audit.log"
                   audit-policy-file: "/etc/k0s/audit-policy.yaml"
                   encryption-provider-config: "/etc/k0s/encryption.yaml"
               # --- node resource reservation (ADR-064) ---
@@ -331,6 +331,17 @@ stages:
                 url: oci://ghcr.io/example/config
                 ref: main
                 path: clusters/homelab
+    - name: kube-apiserver reads its own configuration (bug-251)
+      commands:
+        - |
+          set -e
+          if getent group kube-apiserver >/dev/null 2>&1; then
+            chgrp kube-apiserver /etc/k0s/encryption.yaml
+            chmod 0640 /etc/k0s/encryption.yaml
+            install -d -o kube-apiserver -g kube-apiserver -m 0750 /var/log/kube-apiserver
+          else
+            install -d -m 0750 /var/log/kube-apiserver
+          fi
   network:
     - name: prepare the Longhorn data disk
       commands:

@@ -62,7 +62,7 @@ k0s:
 
 api_hardening:
   secrets_encryption_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-  audit_log_path: /var/log/k0s/audit.log
+  audit_log_path: /var/log/kube-apiserver/audit.log
   audit_log_maxage: "30"
 
 posture:
