@@ -840,6 +840,13 @@ stages:
 /// again on every restart. Only when the group exists; on an image without
 /// it the API server runs as root and nothing changes. `-` so a failure here
 /// can never stop k0s on its own; the API server's own error says the rest.
+///
+/// The drop-in is named `zz-` on purpose. Kairos's k0s provider turns `k0s:`
+/// args into `k0scontroller.service.d/override.conf`, written after boot has
+/// begun, and Kairos's own templates name their drop-ins `z-`/`zz-` so they
+/// sort after it. v0.2.18's `10-` sorted before it, and the first v0.2.18 node
+/// failed exactly as before with no trace of this script in its journal. The
+/// script now also adds group read and traverse on `/etc/k0s` (adds only), and logs what it did.
 fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
     let audit_dir = cfg
         .api_hardening
@@ -857,7 +864,12 @@ fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
     if audit_dir.is_none() && !has_key {
         return String::new();
     }
-    let mut owned = String::new();
+    // The directory too: a readable file in a directory the user cannot
+    // traverse is still unreadable, and every file the API server is given
+    // (encryption, audit policy, admission) lives in /etc/k0s. Group-only.
+    let mut owned = String::from(
+        "\n                chgrp kube-apiserver /etc/k0s\n                chmod g+rx /etc/k0s",
+    );
     let mut fallback = String::new();
     if has_key {
         owned.push_str(
@@ -874,6 +886,6 @@ fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
         fallback.push_str("\n                :");
     }
     format!(
-        "\n        - path: /etc/k0s/apiserver-access.sh\n          permissions: 0755\n          content: |\n            #!/bin/sh\n            # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.\n            set -e\n            if getent group kube-apiserver >/dev/null 2>&1; then{owned}\n            else{fallback}\n            fi\n        - path: /etc/systemd/system/k0scontroller.service.d/10-apiserver-access.conf\n          permissions: 0644\n          content: |\n            [Service]\n            ExecStartPre=-/bin/sh /etc/k0s/apiserver-access.sh"
+        "\n        - path: /etc/k0s/apiserver-access.sh\n          permissions: 0755\n          content: |\n            #!/bin/sh\n            # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.\n            set -e\n            if getent group kube-apiserver >/dev/null 2>&1; then{owned}\n            else{fallback}\n            fi\n            # Say what was done, so the journal answers it next time.\n            echo \"apiserver-access: group=$(getent group kube-apiserver >/dev/null 2>&1 && echo present || echo absent) $(stat -c \'%n %U:%G %a\' /etc/k0s /etc/k0s/encryption.yaml 2>/dev/null | tr \'\\n\' \' \')\"\n        - path: /etc/systemd/system/k0scontroller.service.d/zz-apiserver-access.conf\n          permissions: 0644\n          content: |\n            [Service]\n            ExecStartPre=-/bin/sh /etc/k0s/apiserver-access.sh"
     )
 }
