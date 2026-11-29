@@ -287,8 +287,9 @@ impl<'a> Gate<'a> {
     fn check_dns(&self) -> bool {
         println!("--- cluster DNS ---");
         let pod = format!("gate-dns-{}", now_secs());
+        let overrides = dns_probe_overrides(&pod);
         let started = self.kubectl(&format!(
-            "run {pod} --image=busybox:1.36 --restart=Never -- nslookup kubernetes.default.svc.cluster.local"
+            "run {pod} --image=busybox:1.36 --restart=Never --overrides='{overrides}'"
         ));
         if !started.ok() {
             println!(
@@ -1525,4 +1526,19 @@ pub fn compare_saved(dir: &Path, a: &str, b: &str) -> bool {
         return false;
     }
     compare_fingerprints(&fa, &fb, a, b)
+}
+
+/// The DNS probe's pod spec, as a `kubectl run --overrides` JSON merge patch.
+///
+/// A pod that meets `restricted` (ADR-212). On a fresh cluster the gate can
+/// run before Flux has labelled `default`, and an unlabelled namespace is
+/// judged by the API server's default, which is now `restricted`: a bare
+/// busybox pod would be refused and the gate would report DNS broken on a
+/// cluster whose DNS is fine. nslookup needs no privilege. The patch replaces
+/// the generated container list whole, so the container is spelled out in
+/// full, and the string must hold no single quote: it travels inside one.
+pub fn dns_probe_overrides(pod: &str) -> String {
+    format!(
+        r#"{{"apiVersion":"v1","spec":{{"securityContext":{{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{{"type":"RuntimeDefault"}}}},"containers":[{{"name":"{pod}","image":"busybox:1.36","args":["nslookup","kubernetes.default.svc.cluster.local"],"resources":{{"limits":{{"memory":"32Mi"}}}},"securityContext":{{"allowPrivilegeEscalation":false,"capabilities":{{"drop":["ALL"]}}}}}}]}}}}"#
+    )
 }

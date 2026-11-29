@@ -20,6 +20,17 @@ flux_operator:
 flux_distribution:
   version: "2.x"
 
+# The Pod Security standard's version (ADR-212). PINNED, never "latest": with
+# "latest", a Kubernetes upgrade can tighten the standard by itself, and the
+# same manifest is refused the morning after with no change in any repository
+# to explain it. This is the ONLY place the version is set: it is rendered into
+# the API server's default `enforce-version`, and no namespace carries its own.
+# audit and warn stay at "latest" on purpose, so after a Kubernetes upgrade they
+# report what the newer standard would refuse BEFORE this pin moves. Moving it
+# is its own reviewed change; posture-check notes when it is behind kairos's k0s.
+pod_security:
+  version: v1.36
+
 # The node OS image. PINNED so every node in the fleet is byte-identical and a
 # rebuild months from now produces the same nodes.
 #

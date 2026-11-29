@@ -250,3 +250,14 @@ fn a_rendered_node_authorizes_every_declared_key() {
         "server2's key must be on the node"
     );
 }
+
+#[test]
+fn the_pod_security_pin_must_be_a_real_version_never_latest() {
+    // ADR-212: "latest" is what the pin exists to prevent.
+    for ok in ["v1.36", "v1.7"] {
+        assert!(substrate_core::is_pod_security_version(ok), "{ok}");
+    }
+    for bad in ["latest", "1.36", "v1.", "v1.36.4", "v2.1", ""] {
+        assert!(!substrate_core::is_pod_security_version(bad), "{bad}");
+    }
+}
