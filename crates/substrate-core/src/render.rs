@@ -827,9 +827,16 @@ stages:
 /// API server dropped to it, could not open the encryption key, and exited on
 /// every start ("open /etc/k0s/encryption.yaml: permission denied").
 ///
-/// Running unprivileged is the better state, so this keeps it: the key goes to
-/// `root:kube-apiserver 0640` (unreadable by anything else), and the audit log
-/// gets a directory of its own that the user owns.
+/// Running unprivileged is the better state, so this keeps it: the key is
+/// OWNED by `kube-apiserver` (`kube-apiserver:root 0400`, readable by that user
+/// alone), and the audit log gets a directory of its own that the user owns.
+///
+/// OWNER, NOT GROUP. k0s starts the API server with only its uid set
+/// (`UID: a.uid`, no GID), so the process runs as `kube-apiserver` with group 0
+/// and no supplementary groups: group permissions for `kube-apiserver` never
+/// apply to it. v0.2.17 to v0.2.19 shared the key with the group, and the
+/// script's own log line proved the mode was right while the read still
+/// failed (`/etc/k0s/encryption.yaml root:kube-apiserver 640`).
 ///
 /// WHEN, not just what. The first version ran this as an `initramfs` step,
 /// and it did nothing: systemd-sysusers creates `kube-apiserver` a second
@@ -846,7 +853,7 @@ stages:
 /// begun, and Kairos's own templates name their drop-ins `z-`/`zz-` so they
 /// sort after it. v0.2.18's `10-` sorted before it, and the first v0.2.18 node
 /// failed exactly as before with no trace of this script in its journal. The
-/// script now also adds group read and traverse on `/etc/k0s` (adds only), and logs what it did.
+/// script logs what it did, which is how the owner-not-group fault was found.
 fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
     let audit_dir = cfg
         .api_hardening
@@ -864,16 +871,11 @@ fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
     if audit_dir.is_none() && !has_key {
         return String::new();
     }
-    // The directory too: a readable file in a directory the user cannot
-    // traverse is still unreadable, and every file the API server is given
-    // (encryption, audit policy, admission) lives in /etc/k0s. Group-only.
-    let mut owned = String::from(
-        "\n                chgrp kube-apiserver /etc/k0s\n                chmod g+rx /etc/k0s",
-    );
+    let mut owned = String::new();
     let mut fallback = String::new();
     if has_key {
         owned.push_str(
-            "\n                chgrp kube-apiserver /etc/k0s/encryption.yaml\n                chmod 0640 /etc/k0s/encryption.yaml",
+            "\n                chown kube-apiserver:root /etc/k0s/encryption.yaml\n                chmod 0400 /etc/k0s/encryption.yaml",
         );
     }
     if let Some(d) = &audit_dir {
@@ -886,6 +888,6 @@ fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
         fallback.push_str("\n                :");
     }
     format!(
-        "\n        - path: /etc/k0s/apiserver-access.sh\n          permissions: 0755\n          content: |\n            #!/bin/sh\n            # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.\n            set -e\n            if getent group kube-apiserver >/dev/null 2>&1; then{owned}\n            else{fallback}\n            fi\n            # Say what was done, so the journal answers it next time.\n            echo \"apiserver-access: group=$(getent group kube-apiserver >/dev/null 2>&1 && echo present || echo absent) $(stat -c \'%n %U:%G %a\' /etc/k0s /etc/k0s/encryption.yaml 2>/dev/null | tr \'\\n\' \' \')\"\n        - path: /etc/systemd/system/k0scontroller.service.d/zz-apiserver-access.conf\n          permissions: 0644\n          content: |\n            [Service]\n            ExecStartPre=-/bin/sh /etc/k0s/apiserver-access.sh"
+        "\n        - path: /etc/k0s/apiserver-access.sh\n          permissions: 0755\n          content: |\n            #!/bin/sh\n            # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.\n            set -e\n            if getent passwd kube-apiserver >/dev/null 2>&1; then{owned}\n            else{fallback}\n            fi\n            # Say what was done, so the journal answers it next time.\n            echo \"apiserver-access: user=$(getent passwd kube-apiserver >/dev/null 2>&1 && echo present || echo absent) $(stat -c \'%n %U:%G %a\' /etc/k0s /etc/k0s/encryption.yaml 2>/dev/null | tr \'\\n\' \' \')\"\n        - path: /etc/systemd/system/k0scontroller.service.d/zz-apiserver-access.conf\n          permissions: 0644\n          content: |\n            [Service]\n            ExecStartPre=-/bin/sh /etc/k0s/apiserver-access.sh"
     )
 }

@@ -311,17 +311,15 @@ stages:
             #!/bin/sh
             # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.
             set -e
-            if getent group kube-apiserver >/dev/null 2>&1; then
-                chgrp kube-apiserver /etc/k0s
-                chmod g+rx /etc/k0s
-                chgrp kube-apiserver /etc/k0s/encryption.yaml
-                chmod 0640 /etc/k0s/encryption.yaml
+            if getent passwd kube-apiserver >/dev/null 2>&1; then
+                chown kube-apiserver:root /etc/k0s/encryption.yaml
+                chmod 0400 /etc/k0s/encryption.yaml
                 install -d -o kube-apiserver -g kube-apiserver -m 0750 /var/log/kube-apiserver
             else
                 install -d -m 0750 /var/log/kube-apiserver
             fi
             # Say what was done, so the journal answers it next time.
-            echo "apiserver-access: group=$(getent group kube-apiserver >/dev/null 2>&1 && echo present || echo absent) $(stat -c '%n %U:%G %a' /etc/k0s /etc/k0s/encryption.yaml 2>/dev/null | tr '\n' ' ')"
+            echo "apiserver-access: user=$(getent passwd kube-apiserver >/dev/null 2>&1 && echo present || echo absent) $(stat -c '%n %U:%G %a' /etc/k0s /etc/k0s/encryption.yaml 2>/dev/null | tr '\n' ' ')"
         - path: /etc/systemd/system/k0scontroller.service.d/zz-apiserver-access.conf
           permissions: 0644
           content: |
