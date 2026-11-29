@@ -9,8 +9,8 @@
 # tag only says what was *asked* for.
 
 flux_operator:
-  version: v0.62.1
-  sha256: 17c7b0dfc808063e0ffd8afa92641a1baec0f1c01921d74aa5e8895e5538a549
+  version: v0.63.1
+  sha256: b7cc8b325c6b0e7e84b91e8042f68875d768753eef67f7c1fb2532e10c64e695
   # Where the pinned asset comes from. {version} is substituted.
   url: https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/{version}/install.yaml
 
