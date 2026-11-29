@@ -261,3 +261,25 @@ fn the_pod_security_pin_must_be_a_real_version_never_latest() {
         assert!(!substrate_core::is_pod_security_version(bad), "{bad}");
     }
 }
+
+#[test]
+fn an_audit_log_in_a_shared_directory_is_refused() {
+    // bug-251: the node's boot step gives kube-apiserver the log's directory.
+    for shared in [
+        "/var/lib/k0s/audit.log",
+        "/var/log/audit.log",
+        "/etc/k0s/audit.log",
+    ] {
+        let cfg = fixture_with(|v| {
+            v["api_hardening"]["audit_log_path"] = shared.into();
+        });
+        let err = substrate_core::validate(&cfg)
+            .expect_err(shared)
+            .to_string();
+        assert!(err.contains("shared"), "{shared}: {err}");
+    }
+    let ok = fixture_with(|v| {
+        v["api_hardening"]["audit_log_path"] = "/var/log/kube-apiserver/audit.log".into();
+    });
+    substrate_core::validate(&ok).expect("a dedicated directory is accepted");
+}
