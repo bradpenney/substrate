@@ -1,0 +1,4 @@
+# One finding, by fingerprint (commit:file:rule:line), so the rule stays on for
+# everything else. A unit test asserting a Longhorn disk name, "disk-<number>",
+# matched generic-api-key because the field is called `key`.
+48976f012d871aac60aec1551ef7d35459e04c2f:crates/substrate-core/src/longhorn.rs:generic-api-key:232
