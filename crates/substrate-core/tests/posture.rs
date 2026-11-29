@@ -36,21 +36,102 @@ fn pod_security_passes_when_every_namespace_carries_an_enforce_label() {
     let mut r = Report::default();
     check_pod_security(&ns, &mut r);
     assert_eq!(r.failures, Vec::<String>::new());
-    assert_eq!(r.notes, vec!["pod security: 2/2 namespaces enforced"]);
+    assert_eq!(
+        r.notes,
+        vec!["pod security: 2/2 namespaces enforced, 1 below restricted, all expected"]
+    );
 }
 
 #[test]
-fn pod_security_does_not_care_WHICH_level_is_enforced() {
-    // privileged is legitimate for kube-system and k0s-autopilot. The check
-    // asserts the label EXISTS; a check that demanded `restricted` everywhere
-    // would fail permanently and teach everyone to ignore it.
+fn privileged_is_legitimate_ONLY_where_the_platform_listed_it() {
+    // ADR-212. kube-system is on the expected list at privileged; a tenant
+    // namespace set privileged is the decision an app team must not take.
     let ns = json!({"items": [
         {"metadata": {"name": "kube-system",
+                      "labels": {"pod-security.kubernetes.io/enforce": "privileged"}}},
+        {"metadata": {"name": "wanderer",
                       "labels": {"pod-security.kubernetes.io/enforce": "privileged"}}},
     ]});
     let mut r = Report::default();
     check_pod_security(&ns, &mut r);
-    assert!(r.failures.is_empty(), "privileged must not be a finding");
+    assert_eq!(
+        r.failures,
+        vec![
+            "pod security below restricted without a platform decision: \
+              wanderer (privileged, not on the expected list)"
+        ]
+    );
+    assert!(r.notes.is_empty());
+}
+
+#[test]
+fn a_listed_namespace_set_LOWER_than_its_listed_level_is_a_finding() {
+    // cert-manager may be baseline. Privileged is a further loosening that
+    // nobody decided on, even though the namespace is on the list.
+    let expected = [("cert-manager", "baseline", "vendored")];
+    let ns = json!({"items": [
+        {"metadata": {"name": "cert-manager",
+                      "labels": {"pod-security.kubernetes.io/enforce": "privileged"}}},
+    ]});
+    let mut r = Report::default();
+    check_pod_security_against(&ns, &expected, &mut r);
+    assert_eq!(
+        r.failures,
+        vec![
+            "pod security below restricted without a platform decision: \
+              cert-manager (privileged, expected no lower than baseline)"
+        ]
+    );
+}
+
+#[test]
+fn a_listed_namespace_TIGHTER_than_listed_passes_and_counts_as_restricted() {
+    // Tightening is never a finding: the list is a floor, not a pin.
+    let expected = [("default", "baseline", "gate probe")];
+    let ns = json!({"items": [
+        {"metadata": {"name": "default",
+                      "labels": {"pod-security.kubernetes.io/enforce": "restricted"}}},
+    ]});
+    let mut r = Report::default();
+    check_pod_security_against(&ns, &expected, &mut r);
+    assert!(r.failures.is_empty());
+    assert_eq!(
+        r.notes,
+        vec!["pod security: 1/1 namespaces enforced, 0 below restricted, all expected"]
+    );
+}
+
+#[test]
+fn an_unknown_level_ranks_as_privileged() {
+    let ns = json!({"items": [
+        {"metadata": {"name": "hello-site",
+                      "labels": {"pod-security.kubernetes.io/enforce": "Restricted"}}},
+    ]});
+    let mut r = Report::default();
+    check_pod_security(&ns, &mut r);
+    assert_eq!(
+        r.failures,
+        vec![
+            "pod security below restricted without a platform decision: \
+              hello-site (Restricted, not on the expected list)"
+        ]
+    );
+}
+
+#[test]
+fn every_namespace_on_the_expected_list_at_its_level_passes() {
+    // Every namespace on the list, at its listed level, passes and is counted.
+    let items: Vec<_> = EXPECTED_BELOW_RESTRICTED
+        .iter()
+        .map(|(n, l, _)| {
+            json!({"metadata": {"name": n,
+            "labels": {"pod-security.kubernetes.io/enforce": l}}})
+        })
+        .collect();
+    let mut r = Report::default();
+    check_pod_security(&json!({ "items": items }), &mut r);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    assert_eq!(r.notes.len(), 1);
 }
 
 #[test]
@@ -70,6 +151,82 @@ fn pod_security_fails_and_names_the_namespaces_with_no_label_at_all() {
         "names must be sorted, and a missing labels map counts as missing"
     );
     assert!(r.notes.is_empty());
+}
+
+// ───────────────────────────────────────────── pod security version (ADR-212)
+
+fn nodes(versions: &[&str]) -> serde_json::Value {
+    json!({"items": versions.iter().map(|v| json!({"status": {"nodeInfo": {"kubeletVersion": v}}})).collect::<Vec<_>>()})
+}
+
+#[test]
+fn a_namespace_carrying_its_own_enforce_version_is_OVERRIDING_the_pin() {
+    let ns = json!({"items": [
+        {"metadata": {"name": "zeta", "labels": {
+            "pod-security.kubernetes.io/enforce": "restricted",
+            "pod-security.kubernetes.io/enforce-version": "latest"}}},
+        {"metadata": {"name": "alpha", "labels": {
+            "pod-security.kubernetes.io/enforce": "baseline",
+            "pod-security.kubernetes.io/enforce-version": "v1.24"}}},
+        {"metadata": {"name": "fine", "labels": {
+            "pod-security.kubernetes.io/enforce": "restricted"}}},
+    ]});
+    let mut r = Report::default();
+    check_pod_security_version(&ns, &nodes(&["v1.36.4+k0s"]), "v1.36", &mut r);
+    assert_eq!(
+        r.failures,
+        vec!["namespaces overriding the Pod Security pin v1.36: alpha (v1.24), zeta (latest)"]
+    );
+    assert!(
+        r.notes.is_empty(),
+        "with an override present, the reassuring note is withheld"
+    );
+}
+
+#[test]
+fn a_pin_matching_the_nodes_is_noted() {
+    let ns = json!({"items": [{"metadata": {"name": "a", "labels": {
+        "pod-security.kubernetes.io/enforce": "restricted"}}}]});
+    let mut r = Report::default();
+    check_pod_security_version(
+        &ns,
+        &nodes(&["v1.36.4+k0s", "v1.36.4+k0s"]),
+        "v1.36",
+        &mut r,
+    );
+    assert!(r.failures.is_empty());
+    assert_eq!(
+        r.notes,
+        vec!["pod security version: pinned to v1.36, nodes run v1.36"]
+    );
+}
+
+#[test]
+fn a_pin_BEHIND_the_nodes_is_a_note_not_a_failure() {
+    // A lagging pin is a decision. warn/audit at latest are already reporting
+    // what the newer standard would refuse; the note keeps the decision open.
+    let ns = json!({"items": []});
+    let mut r = Report::default();
+    check_pod_security_version(
+        &ns,
+        &nodes(&["v1.36.4+k0s", "v1.37.0+k0s"]),
+        "v1.36",
+        &mut r,
+    );
+    assert!(r.failures.is_empty());
+    assert_eq!(
+        r.notes,
+        vec![
+            "pod security version: pinned to v1.36, nodes run v1.37; warn and audit report what v1.37 would refuse"
+        ]
+    );
+}
+
+#[test]
+fn unreadable_node_versions_still_name_the_pin() {
+    let mut r = Report::default();
+    check_pod_security_version(&json!({"items": []}), &json!({}), "v1.36", &mut r);
+    assert_eq!(r.notes, vec!["pod security version: pinned to v1.36"]);
 }
 
 // ───────────────────────────────────────────────────────── default deny
@@ -176,10 +333,12 @@ fn a_binding_downgraded_from_Deny_to_Warn_is_caught() {
     let pol = json!({"items": [
         {"metadata": {"name": "require-pss-labels"}},
         {"metadata": {"name": "workload-hygiene"}},
+        {"metadata": {"name": "pss-loosening-is-platform-only"}},
     ]});
     let bind = json!({"items": [
         {"spec": {"policyName": "require-pss-labels", "validationActions": ["Warn"]}},
         {"spec": {"policyName": "workload-hygiene", "validationActions": ["Warn"]}},
+        {"spec": {"policyName": "pss-loosening-is-platform-only", "validationActions": ["Warn"]}},
     ]});
     let mut r = Report::default();
     check_admission_policies(&pol, &bind, &mut r);
@@ -199,7 +358,7 @@ fn a_missing_policy_is_named() {
     check_admission_policies(&pol, &bind, &mut r);
     assert_eq!(
         r.failures,
-        vec!["admission policies MISSING: workload-hygiene"]
+        vec!["admission policies MISSING: pss-loosening-is-platform-only, workload-hygiene"]
     );
     assert!(
         r.notes.is_empty(),
@@ -212,15 +371,17 @@ fn all_present_and_denying_produces_the_note() {
     let pol = json!({"items": [
         {"metadata": {"name": "require-pss-labels"}},
         {"metadata": {"name": "workload-hygiene"}},
+        {"metadata": {"name": "pss-loosening-is-platform-only"}},
     ]});
     let bind = json!({"items": [
         {"spec": {"policyName": "require-pss-labels", "validationActions": ["Deny"]}},
         {"spec": {"policyName": "workload-hygiene", "validationActions": ["Deny", "Audit"]}},
+        {"spec": {"policyName": "pss-loosening-is-platform-only", "validationActions": ["Deny"]}},
     ]});
     let mut r = Report::default();
     check_admission_policies(&pol, &bind, &mut r);
     assert!(r.failures.is_empty());
-    assert_eq!(r.notes, vec!["admission: 2 policies, 2 enforcing Deny"]);
+    assert_eq!(r.notes, vec!["admission: 3 policies, 3 enforcing Deny"]);
 }
 
 // ───────────────────────────────────────────────────────── robustness
@@ -1373,7 +1534,7 @@ fn three_replicas_on_three_nodes_of_ONE_hypervisor_fails() {
     assert_eq!(
         r.failures,
         [
-            "storage wanderer/garmin-sync-state: replicas on 1 of 2 hypervisors — losing one machine could lose this volume"
+            "storage wanderer/garmin-sync-state: replicas on 1 of 2 hypervisors, so losing one machine could lose this volume"
         ]
     );
     assert!(

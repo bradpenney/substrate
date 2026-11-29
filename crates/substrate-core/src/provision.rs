@@ -1021,10 +1021,15 @@ pub fn wait_for_k0s_ready(admin_user: &str, ip: &str, timeout: u64, interval: u6
 /// access). Public so the verifier can assert the same set it enforces.
 pub const AUTOPILOT_POD_SECURITY_LABELS: &[(&str, &str)] = &[
     ("pod-security.kubernetes.io/enforce", "privileged"),
-    ("pod-security.kubernetes.io/enforce-version", "latest"),
     ("pod-security.kubernetes.io/warn", "baseline"),
     ("pod-security.kubernetes.io/audit", "baseline"),
 ];
+
+/// Labels k0s-autopilot must NOT carry. `enforce-version` is pinned once, in
+/// the API server's default (ADR-212); a namespace carrying its own overrides
+/// the pin. Removed explicitly because `--overwrite` only adds and replaces:
+/// a namespace labelled before ADR-212 keeps `latest` otherwise.
+pub const AUTOPILOT_REMOVED_LABELS: &[&str] = &["pod-security.kubernetes.io/enforce-version"];
 
 /// Label the k0s-autopilot namespace AFTER the cluster is up.
 ///
@@ -1050,9 +1055,16 @@ pub fn enforce_autopilot_pod_security(admin_user: &str, bootstrap_ip: &str) -> R
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
+    // `key-` removes a label; on a namespace without it kubectl reports
+    // "not found" and still exits 0, so the step stays idempotent.
+    let removals: Vec<String> = AUTOPILOT_REMOVED_LABELS
+        .iter()
+        .map(|k| format!("{k}-"))
+        .collect();
     let cmd = format!(
-        "sudo k0s kubectl label namespace k0s-autopilot --overwrite {}",
-        pairs.join(" ")
+        "sudo k0s kubectl label namespace k0s-autopilot --overwrite {} {}",
+        pairs.join(" "),
+        removals.join(" ")
     );
     let out = node_ssh(admin_user, bootstrap_ip, 10, &cmd)?;
     if !out.ok() {
@@ -1069,6 +1081,14 @@ pub fn enforce_autopilot_pod_security(admin_user: &str, bootstrap_ip: &str) -> R
         if !check.stdout.contains(&want) {
             bail!(
                 "k0s-autopilot is missing {k}={v} after labelling: {}",
+                check.stdout.trim()
+            );
+        }
+    }
+    for k in AUTOPILOT_REMOVED_LABELS {
+        if check.stdout.contains(&format!("\"{k}\"")) {
+            bail!(
+                "k0s-autopilot still carries {k} after labelling: {}",
                 check.stdout.trim()
             );
         }
