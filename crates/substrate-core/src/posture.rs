@@ -52,7 +52,11 @@ pub const EXPECTED_CLUSTER_ADMIN: &[&str] = &[
     "ServiceAccount/longhorn-support-bundle",
 ];
 
-pub const EXPECTED_POLICIES: &[&str] = &["require-pss-labels", "workload-hygiene"];
+pub const EXPECTED_POLICIES: &[&str] = &[
+    "require-pss-labels",
+    "workload-hygiene",
+    "pss-loosening-is-platform-only", // ADR-212
+];
 
 /// What a check produced. Mirrors the Python's two module-level lists.
 ///
@@ -99,19 +103,104 @@ fn name_of(o: &Value) -> &str {
         .unwrap_or("")
 }
 
-/// Every namespace must declare a Pod Security enforcement level.
+/// Namespaces allowed to enforce LESS than `restricted`, with the level each
+/// may go down to and the reason (ADR-062, ADR-212). Anything else below
+/// `restricted` is a finding, and so is one of these set lower than listed.
 ///
-/// Asserts the LABEL exists, not which level it is: privileged is legitimate for
-/// kube-system and k0s-autopilot. What is never legitimate is a namespace with
-/// no enforcement at all, which is what a new namespace defaults to.
+/// The same pattern as `EXPECTED_CLUSTER_ADMIN`: the admission policy decides
+/// WHO may loosen a namespace; this list asserts nightly WHAT was loosened.
+pub const EXPECTED_BELOW_RESTRICTED: &[(&str, &str, &str)] = &[
+    (
+        "kube-system",
+        "privileged",
+        "kube-proxy and kube-router share the node's network",
+    ),
+    (
+        "longhorn-system",
+        "privileged",
+        "block devices, mounts and iSCSI",
+    ),
+    (
+        "metallb-system",
+        "privileged",
+        "speakers answer ARP on the host network",
+    ),
+    (
+        "etcd-backup",
+        "privileged",
+        "reads the node's PKI and reaches etcd on loopback",
+    ),
+    (
+        "observability-agents",
+        "privileged",
+        "node_exporter and Vector read host paths",
+    ),
+    (
+        "k0s-autopilot",
+        "privileged",
+        "owned by k0s; updates node binaries",
+    ),
+    ("cert-manager", "baseline", "vendored upstream manifests"),
+    (
+        "external-secrets",
+        "baseline",
+        "vendored upstream manifests",
+    ),
+    ("bindy-system", "baseline", "vendored upstream manifests"),
+    (
+        "flux-system",
+        "baseline",
+        "set by flux-operator, the namespace's owner",
+    ),
+    ("default", "baseline", "the gate's DNS probe runs here"),
+    (
+        "kube-public",
+        "baseline",
+        "created by the API server; no pods",
+    ),
+    (
+        "kube-node-lease",
+        "baseline",
+        "created by the API server; no pods",
+    ),
+];
+
+/// privileged < baseline < restricted. An unknown value ranks as privileged:
+/// the admission policy refuses one, and the check treats it as the loosest.
+fn pss_rank(level: &str) -> u8 {
+    match level {
+        "restricted" => 2,
+        "baseline" => 1,
+        _ => 0,
+    }
+}
+
+/// Every namespace declares a Pod Security level, and any level below
+/// `restricted` is one the platform decided on.
+///
+/// A namespace with NO label is the failure ADR-062 started from. Since
+/// ADR-212 a namespace below `restricted` must also be on
+/// `EXPECTED_BELOW_RESTRICTED`, at no lower a level than listed: privileged
+/// is legitimate for kube-system, and only for the namespaces that earned it.
 pub fn check_pod_security(namespaces: &Value, r: &mut Report) {
+    check_pod_security_against(namespaces, EXPECTED_BELOW_RESTRICTED, r);
+}
+
+/// `check_pod_security` with the expected list passed in, so fixtures can
+/// exercise it without depending on this cluster's namespaces.
+pub fn check_pod_security_against(
+    namespaces: &Value,
+    expected: &[(&str, &str, &str)],
+    r: &mut Report,
+) {
+    fn level_of(n: &Value) -> Option<&str> {
+        n.pointer("/metadata/labels/pod-security.kubernetes.io~1enforce")
+            .and_then(Value::as_str)
+    }
     let all = items(namespaces);
     let mut missing: Vec<&str> = all
         .iter()
-        .filter(|n| {
-            n.pointer("/metadata/labels/pod-security.kubernetes.io~1enforce")
-                .is_none()
-        })
+        .filter(|n| level_of(n).is_none())
         .map(name_of)
         .collect();
     if !missing.is_empty() {
@@ -120,12 +209,91 @@ pub fn check_pod_security(namespaces: &Value, r: &mut Report) {
             "namespaces with NO Pod Security enforcement: {}",
             missing.join(", ")
         ));
-    } else {
+        return;
+    }
+    let mut below = 0;
+    let mut unexpected: Vec<String> = Vec::new();
+    for n in all {
+        let (name, level) = (name_of(n), level_of(n).unwrap_or(""));
+        if pss_rank(level) == 2 {
+            continue;
+        }
+        below += 1;
+        match expected.iter().find(|(ns, _, _)| *ns == name) {
+            None => unexpected.push(format!("{name} ({level}, not on the expected list)")),
+            Some((_, floor, _)) if pss_rank(level) < pss_rank(floor) => {
+                unexpected.push(format!("{name} ({level}, expected no lower than {floor})"));
+            }
+            Some(_) => {}
+        }
+    }
+    if unexpected.is_empty() {
         r.note(format!(
-            "pod security: {}/{} namespaces enforced",
+            "pod security: {}/{} namespaces enforced, {below} below restricted, all expected",
             all.len(),
             all.len()
         ));
+    } else {
+        unexpected.sort_unstable();
+        r.fail(format!(
+            "pod security below restricted without a platform decision: {}",
+            unexpected.join(", ")
+        ));
+    }
+}
+
+/// `v1.36` or `v1.36.4+k0s` -> 36. None for anything else, `latest` included.
+fn k8s_minor(v: &str) -> Option<u32> {
+    v.strip_prefix("v1.")?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The Pod Security version is pinned once, in the API server's default, and
+/// no namespace overrides it (ADR-212).
+///
+/// A namespace carrying its own `enforce-version` is a finding: it is judged
+/// by a different standard from every other namespace, which is exactly what
+/// the single pin exists to prevent. Then a NOTE comparing the pin with the
+/// newest kubelet: a pin behind the nodes is a decision, not a failure, and
+/// warn/audit at `latest` are already reporting what the newer standard would
+/// refuse. The note is the reminder that the decision is still open.
+pub fn check_pod_security_version(namespaces: &Value, nodes: &Value, pin: &str, r: &mut Report) {
+    let mut overriding: Vec<String> = items(namespaces)
+        .iter()
+        .filter_map(|n| {
+            n.pointer("/metadata/labels/pod-security.kubernetes.io~1enforce-version")
+                .and_then(Value::as_str)
+                .map(|v| format!("{} ({v})", name_of(n)))
+        })
+        .collect();
+    if !overriding.is_empty() {
+        overriding.sort_unstable();
+        r.fail(format!(
+            "namespaces overriding the Pod Security pin {pin}: {}",
+            overriding.join(", ")
+        ));
+        return;
+    }
+    let newest = items(nodes)
+        .iter()
+        .filter_map(|n| {
+            n.pointer("/status/nodeInfo/kubeletVersion")
+                .and_then(Value::as_str)
+                .and_then(k8s_minor)
+        })
+        .max();
+    match (k8s_minor(pin), newest) {
+        (Some(p), Some(n)) if p < n => r.note(format!(
+            "pod security version: pinned to {pin}, nodes run v1.{n}; warn and audit \
+             report what v1.{n} would refuse"
+        )),
+        (Some(_), Some(n)) => r.note(format!(
+            "pod security version: pinned to {pin}, nodes run v1.{n}"
+        )),
+        _ => r.note(format!("pod security version: pinned to {pin}")),
     }
 }
 
@@ -571,7 +739,7 @@ pub fn check_selinux(probes: &[SelinuxProbe], r: &mut Report) {
         } else if permissive > 0 {
             r.fail(format!(
                 "selinux: {} is Enforcing but {permissive} domain(s) are \
-                 permissive — a per-domain opt-out of the control",
+                 permissive (a per-domain opt-out of the control)",
                 p.label
             ));
         } else {
@@ -586,7 +754,7 @@ pub fn check_selinux(probes: &[SelinuxProbe], r: &mut Report) {
 /// Said once when a site has no peer hypervisor at all: the peer checks are
 /// not skipped invariants, they are invariants that do not exist here.
 pub fn note_no_peers(r: &mut Report) {
-    r.info("peer: none configured — one-host site, peer checks do not apply");
+    r.info("peer: none configured, so peer checks do not apply (one-host site)");
 }
 
 /// Peer units this host watches on the OTHER hypervisors' behalf.
@@ -729,7 +897,7 @@ pub fn check_source_verified(repo: &Value, r: &mut Report) {
         .is_none_or(|a| a.is_empty())
     {
         r.fail(
-            "cosign verification has no matchOIDCIdentity — it would \
+            "cosign verification has no matchOIDCIdentity, so it would \
              accept ANY valid Sigstore signature, including an attacker's",
         );
         return;
@@ -832,7 +1000,7 @@ pub fn check_firewall_restrictions(probes: Option<&[FirewallProbe]>, r: &mut Rep
                 // ALLOWED source is seen to connect, this port is information,
                 // not an invariant that holds (bug-211).
                 r.info(format!(
-                    "firewall: {} refused the denied source, but the allowed side ({}) was not reached — allow-list unproven",
+                    "firewall: {} refused the denied source, but the allowed side ({}) was not reached, so the allow-list is unproven",
                     p.port, p.allowed_label
                 ));
                 continue;
@@ -1050,7 +1218,7 @@ pub fn check_replicas_span_hypervisors(
         } else {
             short += 1;
             r.fail(format!(
-                "storage {label}: replicas on {} of {} hypervisors — losing one machine could lose this volume",
+                "storage {label}: replicas on {} of {} hypervisors, so losing one machine could lose this volume",
                 reached.len(),
                 all.len()
             ));

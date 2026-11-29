@@ -63,6 +63,15 @@ pub fn merge(repo_root: &Path, site: &mut Value) -> Result<()> {
         Value::from(get("flux_distribution", "version")?),
     );
 
+    // The Pod Security version (ADR-212). Required: a missing pin is a config
+    // error, never a silent fallback to "latest".
+    let mut pod_security = Mapping::new();
+    pod_security.insert(
+        "version".into(),
+        Value::from(get("pod_security", "version")?),
+    );
+    map.insert("pod_security".into(), Value::Object(pod_security));
+
     // Host tools, pinned the same way. `{version}` in the URL is substituted
     // here so the installer receives a literal address it can only fetch.
     let cosign_version = get("cosign", "version")?;

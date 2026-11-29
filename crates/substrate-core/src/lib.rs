@@ -87,6 +87,17 @@ pub fn validate(cfg: &config::SiteConfig) -> Result<()> {
         );
     }
 
+    // The Pod Security pin must be a real version (ADR-212). "latest" is the
+    // thing the pin exists to prevent, and a typo would only surface when the
+    // API server refused to start with the rendered admission file.
+    if !is_pod_security_version(&cfg.pod_security.version) {
+        anyhow::bail!(
+            "versions.yml: pod_security.version is {:?}; it must be a pinned \
+             version such as v1.36, never \"latest\"",
+            cfg.pod_security.version
+        );
+    }
+
     // A hypervisor the tooling runs ON has no ssh_target, so nothing else
     // carries an address its PEER could use — and the nightly-update health
     // check needs exactly that. Catch it here rather than at 03:00.
@@ -144,4 +155,11 @@ pub fn validate(cfg: &config::SiteConfig) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// `v1.<minor>`: the form Pod Security accepts for a pinned version, and the
+/// only form the platform pins (ADR-212). "latest" is refused on purpose.
+pub fn is_pod_security_version(v: &str) -> bool {
+    v.strip_prefix("v1.")
+        .is_some_and(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
 }
