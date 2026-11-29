@@ -571,7 +571,7 @@ pub fn check_selinux(probes: &[SelinuxProbe], r: &mut Report) {
         } else if permissive > 0 {
             r.fail(format!(
                 "selinux: {} is Enforcing but {permissive} domain(s) are \
-                 permissive — a per-domain opt-out of the control",
+                 permissive (a per-domain opt-out of the control)",
                 p.label
             ));
         } else {
@@ -586,7 +586,7 @@ pub fn check_selinux(probes: &[SelinuxProbe], r: &mut Report) {
 /// Said once when a site has no peer hypervisor at all: the peer checks are
 /// not skipped invariants, they are invariants that do not exist here.
 pub fn note_no_peers(r: &mut Report) {
-    r.info("peer: none configured — one-host site, peer checks do not apply");
+    r.info("peer: none configured, so peer checks do not apply (one-host site)");
 }
 
 /// Peer units this host watches on the OTHER hypervisors' behalf.
@@ -729,7 +729,7 @@ pub fn check_source_verified(repo: &Value, r: &mut Report) {
         .is_none_or(|a| a.is_empty())
     {
         r.fail(
-            "cosign verification has no matchOIDCIdentity — it would \
+            "cosign verification has no matchOIDCIdentity, so it would \
              accept ANY valid Sigstore signature, including an attacker's",
         );
         return;
@@ -832,7 +832,7 @@ pub fn check_firewall_restrictions(probes: Option<&[FirewallProbe]>, r: &mut Rep
                 // ALLOWED source is seen to connect, this port is information,
                 // not an invariant that holds (bug-211).
                 r.info(format!(
-                    "firewall: {} refused the denied source, but the allowed side ({}) was not reached — allow-list unproven",
+                    "firewall: {} refused the denied source, but the allowed side ({}) was not reached, so the allow-list is unproven",
                     p.port, p.allowed_label
                 ));
                 continue;
@@ -1050,7 +1050,7 @@ pub fn check_replicas_span_hypervisors(
         } else {
             short += 1;
             r.fail(format!(
-                "storage {label}: replicas on {} of {} hypervisors — losing one machine could lose this volume",
+                "storage {label}: replicas on {} of {} hypervisors, so losing one machine could lose this volume",
                 reached.len(),
                 all.len()
             ));
