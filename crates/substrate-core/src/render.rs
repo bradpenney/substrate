@@ -293,6 +293,54 @@ pub fn cloud_config(
         );
     }
 
+    // --- Pod Security default (ADR-212) ---
+    //
+    // Unconditional: a property of the platform, not a site option. Without
+    // it the API server judges an unlabelled namespace as `privileged`, the
+    // upstream default, and the only thing standing in for a default is the
+    // label-required admission policy, which does not exist until Flux runs.
+    //
+    // kube-system is EXEMPT, and has to be. kube-proxy, kube-router, CoreDNS
+    // and konnectivity start there before Flux has labelled anything; judged
+    // as `restricted` they are refused and the cluster never comes up.
+    // flux-system needs no exemption: k0s creates it unlabelled, and every
+    // pod in it meets `restricted`.
+    api_extra_args.insert(
+        "admission-control-config-file",
+        "/etc/k0s/admission.yaml".into(),
+    );
+    // enforce at the pin, audit and warn at "latest": after a Kubernetes
+    // upgrade the warnings show what the newer standard would refuse before
+    // anyone moves the pin.
+    hardening_files.push_str(
+        r#"        - path: /etc/k0s/admission.yaml
+          permissions: 0644
+          content: |
+            apiVersion: apiserver.config.k8s.io/v1
+            kind: AdmissionConfiguration
+            plugins:
+              - name: PodSecurity
+                configuration:
+                  apiVersion: pod-security.admission.config.k8s.io/v1
+                  kind: PodSecurityConfiguration
+                  defaults:
+                    enforce: restricted
+                    enforce-version: "#,
+    );
+    hardening_files.push_str(&cfg.pod_security.version);
+    hardening_files.push_str(
+        r#"
+                    audit: restricted
+                    audit-version: latest
+                    warn: restricted
+                    warn-version: latest
+                  exemptions:
+                    usernames: []
+                    runtimeClasses: []
+                    namespaces: [kube-system]
+"#,
+    );
+
     let mut extra_args_yaml = String::new();
     if !api_extra_args.is_empty() {
         extra_args_yaml.push_str("\n                extraArgs:");
@@ -682,7 +730,10 @@ stages:
               # `warn`, never `enforce` -- so after ADR-063 removed our
               # duplicate declaration, the namespace was left with no Pod
               # Security enforcement at all. This patch is how the owner is
-              # asked to set it, rather than fighting it for the object.
+              # asked to set it, rather than fighting it for the object. No
+              # `enforce-version`: like every namespace, it is judged at the
+              # API server's pinned default (ADR-212), and the owner's apply
+              # removes the label it used to set.
               kustomize:
                 patches:
                   - target:
@@ -695,7 +746,6 @@ stages:
                         name: flux-system
                         labels:
                           pod-security.kubernetes.io/enforce: baseline
-                          pod-security.kubernetes.io/enforce-version: latest
                   # Verify the config artifact's cosign signature before Flux
                   # will reconcile it (ADR-069). `spec.verify` belongs on the
                   # OCIRepository, which flux-operator generates from

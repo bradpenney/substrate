@@ -45,6 +45,7 @@ stages:
                 sans:
                   - 10.99.0.99
                 extraArgs:
+                  admission-control-config-file: "/etc/k0s/admission.yaml"
                   audit-log-maxage: "30"
                   audit-log-maxbackup: "5"
                   audit-log-maxsize: "100"
@@ -162,6 +163,27 @@ stages:
                 verbs: ["create", "update", "patch", "delete", "deletecollection"]
               # Everything else: who, what, when -- but not the payload.
               - level: Metadata
+        - path: /etc/k0s/admission.yaml
+          permissions: 0644
+          content: |
+            apiVersion: apiserver.config.k8s.io/v1
+            kind: AdmissionConfiguration
+            plugins:
+              - name: PodSecurity
+                configuration:
+                  apiVersion: pod-security.admission.config.k8s.io/v1
+                  kind: PodSecurityConfiguration
+                  defaults:
+                    enforce: restricted
+                    enforce-version: v1.36
+                    audit: restricted
+                    audit-version: latest
+                    warn: restricted
+                    warn-version: latest
+                  exemptions:
+                    usernames: []
+                    runtimeClasses: []
+                    namespaces: [kube-system]
         - path: /etc/systemd/system/usr-local-longhorn.mount
           permissions: 0644
           content: |
@@ -257,7 +279,10 @@ stages:
               # `warn`, never `enforce` -- so after ADR-063 removed our
               # duplicate declaration, the namespace was left with no Pod
               # Security enforcement at all. This patch is how the owner is
-              # asked to set it, rather than fighting it for the object.
+              # asked to set it, rather than fighting it for the object. No
+              # `enforce-version`: like every namespace, it is judged at the
+              # API server's pinned default (ADR-212), and the owner's apply
+              # removes the label it used to set.
               kustomize:
                 patches:
                   - target:
@@ -270,7 +295,6 @@ stages:
                         name: flux-system
                         labels:
                           pod-security.kubernetes.io/enforce: baseline
-                          pod-security.kubernetes.io/enforce-version: latest
                   # Verify the config artifact's cosign signature before Flux
                   # will reconcile it (ADR-069). `spec.verify` belongs on the
                   # OCIRepository, which flux-operator generates from

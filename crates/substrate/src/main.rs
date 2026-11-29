@@ -260,7 +260,8 @@ fn posture_check(repo: &std::path::Path, args: PostureCheckArgs) -> Result<()> {
         Report, check_admission_policies, check_backups_fresh, check_cluster_admin,
         check_credentials, check_default_deny, check_failed_units, check_firewall_restrictions,
         check_flux, check_no_standing_grant, check_origin_lock, check_peer_units,
-        check_pod_security, check_replicas_span_hypervisors, check_selinux, check_source_verified,
+        check_pod_security, check_pod_security_version, check_replicas_span_hypervisors,
+        check_selinux, check_source_verified,
     };
 
     let context = std::env::var("POSTURE_CONTEXT").unwrap_or_else(|_| "brad".into());
@@ -341,6 +342,15 @@ fn posture_check(repo: &std::path::Path, args: PostureCheckArgs) -> Result<()> {
 
     if let Some(ns) = &namespaces {
         check_pod_security(ns, &mut r);
+    }
+    // The pin comes from versions.yml through site config (ADR-212). Without
+    // config there is no pin to compare against, and saying so beats guessing.
+    match (&namespaces, &lh_nodes, cfg.as_ref()) {
+        (Some(ns), Some(nodes), Some(c)) => {
+            check_pod_security_version(ns, nodes, &c.pod_security.version, &mut r)
+        }
+        (_, _, None) => r.info("pod security version: no site config, pin not asserted"),
+        _ => {}
     }
     if let (Some(ns), Some(np)) = (&namespaces, &netpols) {
         check_default_deny(ns, np, &mut r);
