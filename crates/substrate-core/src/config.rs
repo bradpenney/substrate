@@ -372,4 +372,14 @@ pub struct SiteConfig {
     pub dns: DnsConfig,
     #[serde(default)]
     pub host_tools: HostToolsConfig,
+    /// From versions.yml, never site.yml (ADR-212). No default: the merge
+    /// always supplies it, and a config without it must not render.
+    pub pod_security: PodSecurityConfig,
+}
+
+/// The pinned Pod Security standard version, e.g. `v1.36` (ADR-212).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PodSecurityConfig {
+    pub version: String,
 }
