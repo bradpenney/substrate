@@ -823,17 +823,23 @@ stages:
 /// k0s runs kube-apiserver as the `kube-apiserver` user WHEN THAT USER
 /// EXISTS, and as root when it does not (`users.LookupUID`, falling back to
 /// root). Kairos v4.4.0 ships no such user, so the API server ran as root and
-/// could read `/etc/k0s/encryption.yaml` at 0600. Kairos v4.7.0 ships the
-/// user; the API server dropped to it, could not open the encryption key, and
-/// exited on every start ("open /etc/k0s/encryption.yaml: permission
-/// denied"), so a 1.37 node never joined.
+/// could read `/etc/k0s/encryption.yaml` at 0600. Kairos v4.7.0 ships it; the
+/// API server dropped to it, could not open the encryption key, and exited on
+/// every start ("open /etc/k0s/encryption.yaml: permission denied").
 ///
 /// Running unprivileged is the better state, so this keeps it: the key goes to
-/// `root:kube-apiserver 0640` (still unreadable by anything else), and the
-/// audit log gets a directory of its own that the user owns. Only when the
-/// group exists: on an image without it the API server runs as root and
-/// nothing changes. Emitted as a second `initramfs` item, after the files it
-/// adjusts are written, and re-run on every boot like every stage.
+/// `root:kube-apiserver 0640` (unreadable by anything else), and the audit log
+/// gets a directory of its own that the user owns.
+///
+/// WHEN, not just what. The first version ran this as an `initramfs` step,
+/// and it did nothing: systemd-sysusers creates `kube-apiserver` a second
+/// AFTER that stage (2026-11-29: step at 13:35:04, "Create System Users" at
+/// 13:35:05, k0s at 13:35:09), so the group did not exist yet and the step
+/// took its no-op branch. It now runs as `ExecStartPre` of k0scontroller
+/// itself: after the system users exist, before the API server starts, and
+/// again on every restart. Only when the group exists; on an image without
+/// it the API server runs as root and nothing changes. `-` so a failure here
+/// can never stop k0s on its own; the API server's own error says the rest.
 fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
     let audit_dir = cfg
         .api_hardening
@@ -855,19 +861,19 @@ fn apiserver_access_yaml(cfg: &SiteConfig) -> String {
     let mut fallback = String::new();
     if has_key {
         owned.push_str(
-            "\n            chgrp kube-apiserver /etc/k0s/encryption.yaml\n            chmod 0640 /etc/k0s/encryption.yaml",
+            "\n                chgrp kube-apiserver /etc/k0s/encryption.yaml\n                chmod 0640 /etc/k0s/encryption.yaml",
         );
     }
     if let Some(d) = &audit_dir {
         owned.push_str(&format!(
-            "\n            install -d -o kube-apiserver -g kube-apiserver -m 0750 {d}"
+            "\n                install -d -o kube-apiserver -g kube-apiserver -m 0750 {d}"
         ));
-        fallback.push_str(&format!("\n            install -d -m 0750 {d}"));
+        fallback.push_str(&format!("\n                install -d -m 0750 {d}"));
     }
     if fallback.is_empty() {
-        fallback.push_str("\n            :");
+        fallback.push_str("\n                :");
     }
     format!(
-        "\n    - name: kube-apiserver reads its own configuration (bug-251)\n      commands:\n        - |\n          set -e\n          if getent group kube-apiserver >/dev/null 2>&1; then{owned}\n          else{fallback}\n          fi"
+        "\n        - path: /etc/k0s/apiserver-access.sh\n          permissions: 0755\n          content: |\n            #!/bin/sh\n            # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.\n            set -e\n            if getent group kube-apiserver >/dev/null 2>&1; then{owned}\n            else{fallback}\n            fi\n        - path: /etc/systemd/system/k0scontroller.service.d/10-apiserver-access.conf\n          permissions: 0644\n          content: |\n            [Service]\n            ExecStartPre=-/bin/sh /etc/k0s/apiserver-access.sh"
     )
 }

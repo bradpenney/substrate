@@ -315,17 +315,24 @@ stages:
                 ref: main
                 path: clusters/homelab
                 pullSecret: ghcr-auth
-    - name: kube-apiserver reads its own configuration (bug-251)
-      commands:
-        - |
-          set -e
-          if getent group kube-apiserver >/dev/null 2>&1; then
-            chgrp kube-apiserver /etc/k0s/encryption.yaml
-            chmod 0640 /etc/k0s/encryption.yaml
-            install -d -o kube-apiserver -g kube-apiserver -m 0750 /var/log/kube-apiserver
-          else
-            install -d -m 0750 /var/log/kube-apiserver
-          fi
+        - path: /etc/k0s/apiserver-access.sh
+          permissions: 0755
+          content: |
+            #!/bin/sh
+            # bug-251: kube-apiserver runs as `kube-apiserver` where that user exists.
+            set -e
+            if getent group kube-apiserver >/dev/null 2>&1; then
+                chgrp kube-apiserver /etc/k0s/encryption.yaml
+                chmod 0640 /etc/k0s/encryption.yaml
+                install -d -o kube-apiserver -g kube-apiserver -m 0750 /var/log/kube-apiserver
+            else
+                install -d -m 0750 /var/log/kube-apiserver
+            fi
+        - path: /etc/systemd/system/k0scontroller.service.d/10-apiserver-access.conf
+          permissions: 0644
+          content: |
+            [Service]
+            ExecStartPre=-/bin/sh /etc/k0s/apiserver-access.sh
   network:
     - name: fetch the pinned flux-operator manifest
       commands:
