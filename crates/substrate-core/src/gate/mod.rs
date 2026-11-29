@@ -1160,8 +1160,21 @@ impl<'a> Gate<'a> {
         let admin = &self.cfg.admin_user;
 
         for (host, vm) in targets {
-            let ready = self.healthy_nodes();
-            let unhealthy: Vec<&String> = expected.iter().filter(|n| !ready.contains(n)).collect();
+            let states = provision::node_ready_states(&self.cfg.admin_user, &self.bootstrap_ip)
+                .unwrap_or_default();
+            let ready: Vec<String> = states
+                .iter()
+                .filter(|(_, r)| **r)
+                .map(|(n, _)| n.clone())
+                .collect();
+            let (resuming, unhealthy) = roll_gate(&expected, &states, &vm.name);
+            if resuming {
+                println!(
+                    "RESUMING {}: it has no Node object, so an earlier roll destroyed it \
+                     and halted before re-creating it. Re-creating it now.",
+                    vm.name
+                );
+            }
             if !unhealthy.is_empty() {
                 println!(
                     "REFUSING to roll {}: cluster is not fully healthy (not Ready: [{}])",
@@ -1238,14 +1251,24 @@ impl<'a> Gate<'a> {
             // A drain that does not finish halts the roll BEFORE anything is
             // destroyed, and the node goes back into service. That is the safe
             // way for this step to fail.
-            println!(
-                "[{}] draining {} before it is replaced...",
-                host.name, vm.name
-            );
-            let drained = self.kubectl(&format!(
-                "drain {} --ignore-daemonsets --delete-emptydir-data --timeout={DRAIN_TIMEOUT}s",
-                vm.name
-            ));
+            // A node with no Node object has nothing to drain: its pods were
+            // rescheduled when an earlier roll deleted it.
+            let drained = if resuming {
+                crate::exec::Output {
+                    status: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }
+            } else {
+                println!(
+                    "[{}] draining {} before it is replaced...",
+                    host.name, vm.name
+                );
+                self.kubectl(&format!(
+                    "drain {} --ignore-daemonsets --delete-emptydir-data --timeout={DRAIN_TIMEOUT}s",
+                    vm.name
+                ))
+            };
             if !drained.ok() {
                 let _ = self.kubectl(&format!("uncordon {}", vm.name));
                 let why: Vec<&str> = drained.stderr.trim().lines().rev().take(3).collect();
@@ -1541,4 +1564,31 @@ pub fn dns_probe_overrides(pod: &str) -> String {
     format!(
         r#"{{"apiVersion":"v1","spec":{{"securityContext":{{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{{"type":"RuntimeDefault"}}}},"containers":[{{"name":"{pod}","image":"busybox:1.36","args":["nslookup","kubernetes.default.svc.cluster.local"],"resources":{{"limits":{{"memory":"32Mi"}}}},"securityContext":{{"allowPrivilegeEscalation":false,"capabilities":{{"drop":["ALL"]}}}}}}]}}}}"#
     )
+}
+
+/// The roll's health gate for one target, as a pure function (bug-249).
+///
+/// Every expected node must be Ready before a node is replaced: rolling into a
+/// degraded cluster is how a maintenance window becomes an outage. With ONE
+/// exception: a target that has no Node object at all. That is a node an
+/// earlier roll destroyed and halted before re-creating (it deletes the Node
+/// object right after destroying the VM). Counting it as unhealthy made such a
+/// roll impossible to resume: the gate refused to re-create the one node whose
+/// absence was the only thing wrong. A target that exists but is NotReady is
+/// still refused, and so is every other missing or NotReady node.
+///
+/// Returns (resuming, the expected nodes that block the roll).
+pub fn roll_gate(
+    expected: &[String],
+    states: &std::collections::BTreeMap<String, bool>,
+    target: &str,
+) -> (bool, Vec<String>) {
+    let resuming = !states.contains_key(target);
+    let blocking = expected
+        .iter()
+        .filter(|n| !(resuming && n.as_str() == target))
+        .filter(|n| states.get(n.as_str()) != Some(&true))
+        .cloned()
+        .collect();
+    (resuming, blocking)
 }

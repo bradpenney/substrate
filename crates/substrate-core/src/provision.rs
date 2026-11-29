@@ -605,9 +605,12 @@ pub fn detach_dead_node_volumes(admin_user: &str, donor_host: &Host, donor_ip: &
 /// two minutes on five nodes; five gives that a wide margin.
 pub const KONNECTIVITY_SETTLE_TIMEOUT: u64 = 300;
 
-/// Attempts at a Longhorn write that fails with `No agent available`, and the
-/// pause between them: a minute in all, on top of the settle wait.
-const NO_AGENT_ATTEMPTS: u32 = 6;
+/// Attempts at a Longhorn write that fails in the konnectivity window, and the
+/// pause between them: five minutes in all, on top of the settle wait. One
+/// minute was not enough: on 2026-11-29 k0s re-rolled the agents after the
+/// settle wait returned, and the last one was ready about eight minutes after
+/// the node left (bug-249).
+const NO_AGENT_ATTEMPTS: u32 = 30;
 const NO_AGENT_RETRY_SECS: u64 = 10;
 
 /// Wait for k0s to finish rolling the konnectivity agents (bug-215).
@@ -655,13 +658,13 @@ fn longhorn_write(admin_user: &str, ip: &str, args: &str) -> Result<crate::exec:
     loop {
         let out = k0s_kubectl(admin_user, ip, args)?;
         if out.ok()
-            || !crate::longhorn::is_no_agent_error(&out.stderr)
+            || !crate::longhorn::is_konnectivity_gap(&out.stderr)
             || attempt >= NO_AGENT_ATTEMPTS
         {
             return Ok(out);
         }
         println!(
-            "    no konnectivity agent yet; retrying in {NO_AGENT_RETRY_SECS}s ({attempt}/{NO_AGENT_ATTEMPTS})"
+            "    konnectivity not settled yet; retrying in {NO_AGENT_RETRY_SECS}s ({attempt}/{NO_AGENT_ATTEMPTS})"
         );
         std::thread::sleep(std::time::Duration::from_secs(NO_AGENT_RETRY_SECS));
         attempt += 1;
