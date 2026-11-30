@@ -41,7 +41,15 @@
 use serde_json::Value;
 
 /// Namespaces exempt from the default-deny requirement, with the reason.
-pub const NETPOL_EXEMPT: &[(&str, &str)] = &[("hello", "podinfo demo, pending removal from Git")];
+///
+/// flux-system is created by the Flux Operator, not by the config repo, and
+/// ships Flux's own `allow-egress`, which allows all egress. Flux pulls from a
+/// registry by name, and the cluster's network policy matches addresses only,
+/// so its egress cannot be pinned (ADR-213).
+pub const NETPOL_EXEMPT: &[(&str, &str)] = &[(
+    "flux-system",
+    "Flux's own policy allows all egress; a registry reached by name cannot be pinned by address",
+)];
 
 /// Subjects legitimately holding cluster-admin. Anything else is an alert.
 pub const EXPECTED_CLUSTER_ADMIN: &[&str] = &[
@@ -297,11 +305,21 @@ pub fn check_pod_security_version(namespaces: &Value, nodes: &Value, pin: &str, 
     }
 }
 
+/// True when a list field is absent or empty: a policy with no rules for a
+/// direction it lists denies that direction.
+fn no_rules(p: &Value, field: &str) -> bool {
+    p.pointer(field)
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+}
+
 /// Every namespace should deny ingress and egress by default.
 ///
 /// A policy only counts when it has an EMPTY podSelector (so it catches every
-/// pod) and lists both directions. An ingress-only policy leaves egress wide
-/// open, which is the half that matters for exfiltration.
+/// pod), lists both directions, and carries NO rules. An ingress-only policy
+/// leaves egress wide open, which is the half that matters for exfiltration.
+/// And the shape alone proves nothing: `egress: [{}]` on the same selector and
+/// types allows all egress (ADR-213).
 pub fn check_default_deny(namespaces: &Value, policies: &Value, r: &mut Report) {
     let mut have: Vec<&str> = items(policies)
         .iter()
@@ -314,7 +332,11 @@ pub fn check_default_deny(namespaces: &Value, policies: &Value, r: &mut Report) 
                 .pointer("/spec/policyTypes")
                 .and_then(Value::as_array)
                 .map_or(vec![], |a| a.iter().filter_map(Value::as_str).collect());
-            empty_selector && types.contains(&"Ingress") && types.contains(&"Egress")
+            empty_selector
+                && types.contains(&"Ingress")
+                && types.contains(&"Egress")
+                && no_rules(p, "/spec/ingress")
+                && no_rules(p, "/spec/egress")
         })
         .filter_map(|p| p.pointer("/metadata/namespace").and_then(Value::as_str))
         .collect();

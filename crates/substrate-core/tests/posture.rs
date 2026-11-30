@@ -260,15 +260,44 @@ fn a_policy_counts_only_with_an_empty_selector_and_BOTH_directions() {
 
 #[test]
 fn the_exempt_namespace_is_not_reported_as_a_gap() {
-    let ns = json!({"items": [{"metadata": {"name": "hello"}}]});
+    let ns = json!({"items": [{"metadata": {"name": "flux-system"}}]});
     let np = json!({"items": []});
     let mut r = Report::default();
     check_default_deny(&ns, &np, &mut r);
     assert!(
         r.failures.is_empty(),
-        "hello is exempt with a recorded reason"
+        "flux-system is exempt with a recorded reason"
     );
     assert_eq!(r.notes, vec!["network policy: 0 namespaces default-deny"]);
+}
+
+#[test]
+fn a_policy_with_rules_is_not_a_default_deny() {
+    // Flux's own `allow-egress`: every pod, both directions, and it allows all
+    // egress. Counting it is how posture reported a namespace as denied while
+    // its egress was open (ADR-213).
+    let ns = json!({"items": [
+        {"metadata": {"name": "open-egress"}},
+        {"metadata": {"name": "open-ingress"}},
+        {"metadata": {"name": "empty-lists"}},
+    ]});
+    let np = json!({"items": [
+        {"metadata": {"namespace": "open-egress"},
+         "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+                  "egress": [{}], "ingress": [{"from": [{"podSelector": {}}]}]}},
+        {"metadata": {"namespace": "open-ingress"},
+         "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+                  "ingress": [{}]}},
+        {"metadata": {"namespace": "empty-lists"},
+         "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+                  "ingress": [], "egress": []}},
+    ]});
+    let mut r = Report::default();
+    check_default_deny(&ns, &np, &mut r);
+    assert_eq!(
+        r.failures,
+        vec!["namespaces with NO default-deny NetworkPolicy: open-egress, open-ingress"]
+    );
 }
 
 // ───────────────────────────────────────────────────────── cluster-admin
