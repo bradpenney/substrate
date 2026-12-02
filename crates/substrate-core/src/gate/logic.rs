@@ -3,8 +3,8 @@
 //! Ported from `gate.py`. Nothing in this file talks to a cluster: every
 //! function takes the JSON a `kubectl -o json` returned and answers a
 //! question about it. That is what makes the decisions testable in both
-//! directions — a verify that can only pass is how a half-rolled DaemonSet
-//! got through (ADR-080) — and what lets a corpus GENERATED from the Python
+//! directions (a verify that can only pass is how a half-rolled DaemonSet
+//! got through, ADR-080), and what lets a corpus GENERATED from the Python
 //! prove the two agree, line for line, before the Python is archived.
 //!
 //! Output strings are reproduced exactly, including Python's `repr` of the
@@ -27,7 +27,7 @@ pub const DNS_TIMEOUT: u64 = 120;
 pub const SYSTEM_NAMESPACES: &[&str] = &["kube-system"];
 
 /// No single hypervisor may hold more than this share of the schedulable pods
-/// (ADR-097). Deliberately loose — it exists to catch CONCENTRATION, not to
+/// (ADR-097). Deliberately loose: it exists to catch CONCENTRATION, not to
 /// enforce balance. The runs it is meant to fail measured 95% and 93%.
 pub const MAX_HYPERVISOR_POD_SHARE: f64 = 0.80;
 
@@ -45,7 +45,7 @@ pub const HYPERVISOR_LABEL: &str = "invariant-platform.io/hypervisor";
 /// A workload whose replicas MUST land in different failure domains, checked
 /// by name rather than in aggregate. `min_replicas` is load-bearing: without
 /// it a selector typo finds no pods and the spread question is vacuously
-/// satisfied — a check that passes because it found nothing.
+/// satisfied: a check that passes because it found nothing.
 pub struct CriticalPair {
     pub name: &'static str,
     pub namespace: &'static str,
@@ -145,7 +145,7 @@ pub fn py_repr(v: &Value) -> String {
     }
 }
 
-/// `f"{x:.0%}"` — Python multiplies in double precision and rounds the
+/// `f"{x:.0%}"`: Python multiplies in double precision and rounds the
 /// exact binary value half-to-even, which is also what Rust's formatter does.
 pub fn pct0(share: f64) -> String {
     format!("{:.0}%", share * 100.0)
@@ -165,7 +165,7 @@ fn or_none(v: Option<&str>) -> String {
 ///
 /// Readiness is per-container, not phase: a pod sits in Running with 0/1
 /// ready indefinitely under a failing probe. And a DaemonSet that has not
-/// finished SCHEDULING passes the pod loop — four ready konnectivity-agents
+/// finished SCHEDULING passes the pod loop. Four ready konnectivity-agents
 /// with the fifth not yet created reads as healthy, and the fingerprint taken
 /// straight after records numberReady=4 (what broke `compare` on 2026-08-28).
 pub fn unhealthy_in_namespace(namespace: &str, pods: &Value, daemonsets: &Value) -> Vec<String> {
@@ -255,7 +255,7 @@ pub fn schedulable_pods_by_node(payload: &Value) -> Vec<(String, i64)> {
     counts
 }
 
-/// A Kubernetes memory quantity as whole MiB. Unparseable reads as 0 — the
+/// A Kubernetes memory quantity as whole MiB. Unparseable reads as 0: the
 /// honest answer for a container with no request, and what the scheduler
 /// itself assumes when deciding what fits.
 pub fn parse_quantity_mib(value: &str) -> i64 {
@@ -477,7 +477,7 @@ pub fn survivability_failures(
 ///
 /// Two distinct failures: a Ready node running NOTHING the scheduler chose to
 /// put there (the ADR-097 signature), and one hypervisor holding too much of
-/// everything — asymmetrically, because a `failure_prone` host may not hold
+/// everything. The cap is asymmetric, because a `failure_prone` host may not hold
 /// the majority while a dedicated one may hold up to the general cap.
 pub fn concentration_failures(
     counts: &[(String, i64)],
@@ -592,7 +592,7 @@ pub fn node_label_failures(
 }
 
 /// Running pods in `namespace` carrying EVERY label in `selector`. Every, not
-/// any — a partial match silently widens the selector to a whole namespace.
+/// any: a partial match widens the selector to a whole namespace.
 pub fn pods_matching<'a>(
     payload: &'a Value,
     namespace: &str,
@@ -671,7 +671,7 @@ pub fn critical_pair_failures(
 ///
 /// Reports ALL differences rather than stopping at the first, and compares the
 /// union of keys at each level so a key present on only one side is reported
-/// rather than skipped — that asymmetry is the most important thing a
+/// rather than skipped. That asymmetry is the most important thing a
 /// comparison can catch.
 pub fn fingerprint_differences(a: &Value, b: &Value, label_a: &str, label_b: &str) -> Vec<String> {
     let mut problems = Vec::new();
@@ -740,7 +740,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The k0s version the PINNED image carries, parsed from its asset name —
+/// The k0s version the PINNED image carries, parsed from its asset name.
 /// Kairos encodes it as `...-k0sv1.36.3+k0s.2.iso` (the `+` arrives as `%2B`).
 /// Makes the intended outcome of a roll checkable rather than assumed.
 pub fn expected_k0s_version(iso_url: &str) -> Option<String> {

@@ -16,7 +16,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Memory used — hypervisors",
+      "title": "Memory used (hypervisors)",
       "description": "The whole observability design turns on these two numbers: server2 has 15 GiB against server1's 60, which is why the metrics store runs on server1 and not there (ADR-098). Kept on its own axis because a hypervisor and a 4 GiB guest on the same chart make both unreadable.",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 },
@@ -34,8 +34,8 @@
     },
     {
       "type": "timeseries",
-      "title": "CPU busy — hypervisors",
-      "description": "Fraction of each hypervisor's CPU not idle. A hypervisor's figure includes the work its own guests are doing, so it is not comparable with a guest's — which is the other reason these are separated.",
+      "title": "CPU busy (hypervisors)",
+      "description": "Fraction of each hypervisor's CPU not idle. A hypervisor's figure includes the work its own guests are doing, so it is not comparable with a guest's, which is the other reason these are separated.",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
       "fieldConfig": {
@@ -52,7 +52,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Root filesystem free — hypervisors",
+      "title": "Root filesystem free (hypervisors)",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
       "fieldConfig": {
@@ -69,7 +69,7 @@
     },
     {
       "type": "stat",
-      "title": "Uptime — hypervisors",
+      "title": "Uptime (hypervisors)",
       "description": "server1 is the office workstation and reboots; server2 is the always-on machine. That asymmetry is why the etcd majority lives on server2 (ADR-046).",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
@@ -94,7 +94,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Memory used — cluster nodes",
+      "title": "Memory used (cluster nodes)",
       "description": "The k0s guests. These are the numbers that decide whether a workload fits; the hypervisor totals above include everything else the machine is doing.",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 18 },
@@ -112,7 +112,7 @@
     },
     {
       "type": "timeseries",
-      "title": "CPU busy — cluster nodes",
+      "title": "CPU busy (cluster nodes)",
       "description": "Fraction of each k0s node's CPU not idle.",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 18 },
@@ -130,7 +130,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Root filesystem free — cluster nodes",
+      "title": "Root filesystem free (cluster nodes)",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 26 },
       "fieldConfig": {
@@ -147,8 +147,8 @@
     },
     {
       "type": "stat",
-      "title": "Uptime — cluster nodes",
-      "description": "A node that rebuilt recently reads as low uptime here. `gate.py rebuild` destroys and recreates these deliberately, so a fresh number is routine rather than an incident — unlike the hypervisor panel above.",
+      "title": "Uptime (cluster nodes)",
+      "description": "A node that rebuilt recently reads as low uptime here. `gate.py rebuild` destroys and recreates these deliberately, so a fresh number is routine rather than an incident, unlike the hypervisor panel above.",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 26 },
       "fieldConfig": {
@@ -213,7 +213,7 @@
     {
       "type": "stat",
       "title": "All scrape targets up",
-      "description": "Every target the store believes it should be scraping, cluster and hypervisor together. `up` collapses many causes into one number — a target reading 0 needs the scraper's error AND the target's own log, not a guess (ADR-116).",
+      "description": "Every target the store believes it should be scraping, cluster and hypervisor together. `up` collapses many causes into one number. A target reading 0 needs the scraper's error AND the target's own log, not a guess (ADR-116).",
       "datasource": { "type": "prometheus", "uid": "victoriametrics" },
       "gridPos": { "h": 4, "w": 8, "x": 16, "y": 35 },
       "fieldConfig": {

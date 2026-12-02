@@ -3,7 +3,7 @@
 //!
 //! Grafana's format needs ~25 lines of query/reduce/threshold plumbing per
 //! rule, which is identical every time and is not where the thinking is. The
-//! thinking is the expression, the threshold and the wait — so that is what
+//! thinking is the expression, the threshold and the wait, so that is what
 //! is written here, and the plumbing is generated.
 //!
 //! Every expression was checked against metrics that DEMONSTRABLY exist when
@@ -108,7 +108,7 @@ pub const ALERT_RULES: &[Rule] = &[
         threshold: 75.0,
         wait: "15m",
         severity: "page",
-        // Sees only volumes currently MOUNTED — a real blind spot (ADR-152).
+        // Sees only volumes currently MOUNTED: a real blind spot (ADR-152).
         summary: "A PersistentVolume has been over 75% full for 15 minutes.",
         runbook: "Longhorn supports online expansion, but size it from the observed growth curve, not a round number. Only MOUNTED volumes appear here.",
     },
@@ -359,7 +359,7 @@ pub fn alert_rules() -> String {
 
 /// The body ntfy receives, in ITS shape rather than Grafana's.
 ///
-/// Grafana's default webhook body is its whole alert payload — several KB —
+/// Grafana's default webhook body is its whole alert payload (several KB),
 /// and ntfy turns anything over its 4 KB message limit into an attachment,
 /// so every page arrived as a JSON file to open rather than a line to read
 /// (bug-149). This template posts to ntfy's JSON endpoint (the root URL, topic

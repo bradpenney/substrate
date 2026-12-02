@@ -56,7 +56,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "Traffic \u2014 measured at the proxy, not in the app",
+      "title": "Traffic: measured at the proxy, not in the app",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -116,7 +116,7 @@
           "sort": "desc"
         }
       },
-      "description": "From Traefik, not from the applications. PocketBase serves /metrics as 404; Wanderer's web tier and donetick both return their SPA index.html for it \u2014 a 200 that is not metrics. All three are upstream code. The proxy sees every request to them anyway, so this is the only place RED metrics can come from."
+      "description": "From Traefik, not from the applications. PocketBase serves /metrics as 404; Wanderer's web tier and donetick both return their SPA index.html for it, a 200 that is not metrics. All three are upstream code. The proxy sees every request to them anyway, so this is the only place RED metrics can come from."
     },
     {
       "type": "timeseries",
@@ -181,7 +181,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Latency by router \u2014 p50 / p95 / p99",
+      "title": "Latency by router: p50 / p95 / p99",
       "datasource": {
         "type": "prometheus",
         "uid": "victoriametrics"
@@ -247,11 +247,11 @@
           "sort": "desc"
         }
       },
-      "description": "Quantiles over a HISTOGRAM, not an average. A mean latency of 200ms is equally consistent with every request taking 200ms and with 95% taking 20ms while 5% take 4s \u2014 and only the second is a problem worth waking up for."
+      "description": "Quantiles over a HISTOGRAM, not an average. A mean latency of 200ms is equally consistent with every request taking 200ms and with 95% taking 20ms while 5% take 4s, and only the second is a problem worth waking up for."
     },
     {
       "type": "row",
-      "title": "Resources \u2014 per container, from cadvisor",
+      "title": "Resources: per container, from cadvisor",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -320,7 +320,7 @@
           "sort": "desc"
         }
       },
-      "description": "Working set, not RSS \u2014 it is what the OOM killer actually decides on. The limit series is plotted beside it because a memory graph without its ceiling cannot tell you whether a number is fine or one step from a kill."
+      "description": "Working set, not RSS: it is what the OOM killer decides on. The limit series is plotted beside it because a memory graph without its ceiling cannot tell you whether a number is fine or one step from a kill."
     },
     {
       "type": "timeseries",
@@ -376,7 +376,7 @@
     },
     {
       "type": "row",
-      "title": "State \u2014 from kube-state-metrics, which nothing else reports",
+      "title": "State: from kube-state-metrics, which nothing else reports",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -495,11 +495,11 @@
           "sort": "desc"
         }
       },
-      "description": "Restarts per hour. A pod that crash-loops and recovers looks perfectly healthy in a point-in-time check \u2014 this is the panel that catches it."
+      "description": "Restarts per hour. A pod that crash-loops and recovers looks perfectly healthy in a point-in-time check. This is the panel that catches it."
     },
     {
       "type": "row",
-      "title": "Logs \u2014 same time range, so a spike above has its lines below",
+      "title": "Logs: same time range, so a spike above has its lines below",
       "gridPos": {
         "h": 1,
         "w": 24,

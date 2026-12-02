@@ -34,7 +34,7 @@
 //! step.
 //!
 //! **The port REPRODUCES; it does not improve.** Several things below could be
-//! written more idiomatically — the string formats especially. They are held
+//! written more idiomatically, the string formats especially. They are held
 //! byte-identical to the Python on purpose: the differential harness compares
 //! output text, and a "nicer" message is an unprovable port.
 
@@ -77,7 +77,7 @@ pub struct Report {
     pub notes: Vec<String>,
     /// Invariants that do not. Each one is a finding.
     pub failures: Vec<String>,
-    /// Things worth saying that are NOT invariants — "peer: none configured"
+    /// Things worth saying that are NOT invariants, such as "peer: none configured"
     /// on a one-host site. Printed, never counted, never published: a line
     /// that cannot fail must not be allowed to raise the number that holds
     /// (ADR-199).
@@ -365,7 +365,7 @@ pub fn check_default_deny(namespaces: &Value, policies: &Value, r: &mut Report) 
 /// cluster-admin must not grow new holders without someone noticing.
 ///
 /// Compared against a recorded baseline. A subject that DISAPPEARED is a note
-/// rather than a failure — it means the baseline is stale, not that the cluster
+/// rather than a failure: it means the baseline is stale, not that the cluster
 /// is unsafe.
 pub fn check_cluster_admin(bindings: &Value, r: &mut Report) {
     let mut subs: Vec<String> = items(bindings)
@@ -466,7 +466,7 @@ pub fn check_admission_policies(policies: &Value, bindings: &Value, r: &mut Repo
 /// Flux states that are NORMAL operation rather than a fault.
 ///
 /// A Kustomization that is merely reconciling was once reported as broken,
-/// which turned every deploy into a false alarm — and an alert that fires on
+/// which turned every deploy into a false alarm, and an alert that fires on
 /// normal operation is one people learn to ignore.
 const PROGRESSING: &[&str] = &[
     "Progressing",
@@ -584,7 +584,7 @@ const REAPER_GRACE_SECS: i64 = -300;
 /// binding with no expiry annotation is standing cluster-admin wearing the name
 /// of a temporary one.
 ///
-/// `binding` is None when the ClusterRoleBinding does not exist — which is the
+/// `binding` is None when the ClusterRoleBinding does not exist. That is the
 /// healthy, ordinary case, and the reason this check cannot use the shared
 /// query helper: kubectl exits non-zero for "not found", and that is a note,
 /// not a failure.
@@ -603,7 +603,7 @@ pub fn check_no_standing_grant(binding: Option<&Value>, now_unix: i64, r: &mut R
     let parsed = time::OffsetDateTime::parse(exp, &time::format_description::well_known::Rfc3339);
     let Ok(end) = parsed else {
         // The Python reaches this state as an unhandled exception caught by
-        // main()'s wrapper, so it also reports a failure — with a different
+        // main()'s wrapper, so it also reports a failure, with a different
         // message. Both refuse to call an unparseable expiry healthy, which is
         // the property that matters.
         r.fail(format!(
@@ -623,7 +623,7 @@ pub fn check_no_standing_grant(binding: Option<&Value>, now_unix: i64, r: &mut R
 
 /// Host units whose failure means something stopped protecting the cluster.
 ///
-/// Not an inventory of every timer — only the ones whose SILENCE is dangerous.
+/// Not an inventory of every timer: only the ones whose SILENCE is dangerous.
 pub const WATCHED_UNITS: &[&str] = &[
     "hypervisor-update.service",
     "nextcloud-backup.service",
@@ -657,7 +657,7 @@ pub const WATCHED_UNITS: &[&str] = &[
 /// including the states a healthy host never reaches.
 #[derive(Debug, Default)]
 pub struct SystemdState {
-    /// `systemctl is-system-running` — "running", "degraded", ...
+    /// `systemctl is-system-running`: "running", "degraded", ...
     pub system_status: String,
     /// Watched units that report `failed`, with their ExecMainExitTimestamp.
     pub failed_watched: Vec<(String, String)>,
@@ -703,7 +703,7 @@ pub fn check_failed_units(state: &SystemdState, r: &mut Report) {
         }
     }
     // Deliberately inspects EVERY failure recorded so far, not just this
-    // check's — faithful to the Python, which reads the shared list. In
+    // check's, faithful to the Python, which reads the shared list. In
     // practice only this check emits "systemd unit", but narrowing it would be
     // a behaviour change smuggled in as a tidy-up.
     if !r.failures.iter().any(|f| f.contains("systemd unit")) {
@@ -716,7 +716,7 @@ pub fn check_failed_units(state: &SystemdState, r: &mut Report) {
 
 /// One host's answer to the SELinux probe.
 ///
-/// `output` is None when the host was unreachable OR produced nothing — the
+/// `output` is None when the host was unreachable OR produced nothing. The
 /// Python treats both identically, and the distinction does not change what can
 /// be concluded: either way the control was not verified there.
 #[derive(Debug)]
@@ -727,20 +727,20 @@ pub struct SelinuxProbe {
 
 /// Assert SELinux is ENFORCING on both hypervisors, with no escape hatches.
 ///
-/// Both hosts were found already enforcing on 2026-08-29 with a genuinely clean
-/// policy — zero permissive domains and zero custom modules — so nothing had to
-/// be done. That is exactly why this check exists: nothing was watching it, so a
+/// Both hosts were found already enforcing on 2026-08-29 with a clean
+/// policy (zero permissive domains and zero custom modules), so nothing had to
+/// be done. That is why this check exists: nothing was watching it, so a
 /// drift to permissive, or a `semanage permissive -a` added to work around one
 /// awkward denial, would have gone unnoticed indefinitely.
 ///
 /// Mode alone is not the property. A host can report `enforcing` while
 /// individual domains run permissive, which is a per-domain opt-out of the whole
-/// control — so the domain count is asserted too.
+/// control, so the domain count is asserted too.
 pub fn check_selinux(probes: &[SelinuxProbe], r: &mut Report) {
     for p in probes {
         let Some(out) = p.output.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
             // Information, not a failure and NOT a held invariant. An
-            // unreachable host is not evidence the control is broken — but it
+            // unreachable host is not evidence the control is broken, but it
             // is also not evidence it holds, and a line that was never
             // asserted must not raise the number that holds (bug-174).
             r.info(format!("selinux: {} unreachable, not checked", p.label));
@@ -783,7 +783,7 @@ pub fn note_no_peers(r: &mut Report) {
 pub const PEER_UNITS: &[&str] = &["hypervisor-update.service"];
 
 /// One peer unit's reported state. `state` is None when the host was
-/// unreachable — distinct from an empty answer, which means the same thing here
+/// unreachable, which is distinct from an empty answer, which means the same thing here
 /// but should not be confused with the unit being healthy.
 #[derive(Debug)]
 pub struct PeerUnitState {
@@ -821,14 +821,14 @@ pub fn check_peer_units(states: &[PeerUnitState], r: &mut Report) {
 ///
 /// `through` is the status via Cloudflare; `direct` is the status when the
 /// proxy is bypassed by resolving the hostname straight to the origin. Both are
-/// raw curl `%{http_code}` output — "000" means the connection never completed,
+/// raw curl `%{http_code}` output. "000" means the connection never completed,
 /// which for `direct` is the DESIRED answer.
 #[derive(Debug, Default)]
 pub struct OriginProbe {
     /// None when no public hostname is configured at all.
     pub hostname_configured: bool,
     /// The address a PUBLIC resolver gave for the hostname, which `through`
-    /// was pinned to. None when no public resolver answered — then `through`
+    /// was pinned to. None when no public resolver answered; then `through`
     /// was never probed, and the check must say so rather than pass.
     ///
     /// The hypervisor's own resolver cannot be trusted for this: with
@@ -843,7 +843,7 @@ pub struct OriginProbe {
 
 /// The public site must answer through Cloudflare and REFUSE a direct hit.
 ///
-/// The hostname and origin address come from site.yml, which is gitignored —
+/// The hostname and origin address come from site.yml, which is gitignored:
 /// `substrate` is a public repository and the WAN address does not belong in it.
 ///
 /// This is the check that would have caught the original exposure, and it is
@@ -910,8 +910,8 @@ pub fn check_source_verified(repo: &Value, r: &mut Report) {
         );
         return;
     };
-    // Without an identity match, cosign accepts ANY valid Sigstore signature —
-    // which is to say, anyone who can get a certificate from a public CA. That
+    // Without an identity match, cosign accepts ANY valid Sigstore signature
+    // from anyone who can get a certificate from a public CA. That
     // is weaker than it looks and reads as "verification: on".
     if verify
         .get("matchOIDCIdentity")
@@ -947,7 +947,7 @@ pub fn check_source_verified(repo: &Value, r: &mut Report) {
 /// One port's two-directional probe result.
 ///
 /// `leaked` answers "can the source that MUST NOT reach this port reach it?"
-/// `permitted` answers "can the source that MUST reach it reach it?" — and is
+/// `permitted` answers "can the source that MUST reach it reach it?" It is
 /// None when it was not probed, which the Python does only after `leaked` comes
 /// back false. None is inconclusive in both fields, never a verdict.
 #[derive(Debug)]
@@ -969,7 +969,7 @@ pub struct FirewallProbe {
 /// zone on this workstation opens 1025-65535/tcp, and an `accept` rule on top of
 /// an already-open range restricts nothing at all. The rules had been decorative
 /// since the day they were written, and every check in this file passed
-/// throughout — because nothing here asked whether a refusal actually refuses.
+/// throughout, because nothing here asked whether a refusal refuses.
 ///
 /// Asserting the rules EXIST would have reproduced the original mistake. So this
 /// connects from a source that must be denied and fails if it succeeds, and from
@@ -1062,8 +1062,8 @@ pub fn check_firewall_restrictions(probes: Option<&[FirewallProbe]>, r: &mut Rep
 /// Reads `status.lastSuccessfulTime` on the CronJob, which is the completion of
 /// the last job that SUCCEEDED. Deliberately not `lastScheduleTime`: a CronJob
 /// that fires every night and fails every night keeps a fresh
-/// `lastScheduleTime` forever, which is precisely the silent failure worth
-/// catching — and is how both RWO backup CronJobs ran for weeks without ever
+/// `lastScheduleTime` forever, which is the silent failure worth
+/// catching. It is how both RWO backup CronJobs ran for weeks without ever
 /// having worked.
 ///
 /// A declared backup that is ABSENT from the cluster fails rather than being
@@ -1171,8 +1171,8 @@ fn parse_rfc3339_unix(s: &str) -> Option<i64> {
 ///
 /// A replica counts only if it is a real copy, by the rule the roll's guard
 /// uses: never failed, finished building at least once, and on a live disk
-/// under the UUID it records. A STOPPED replica of a detached volume counts —
-/// its data is on that disk, which is the whole question — but one still
+/// under the UUID it records. A STOPPED replica of a detached volume counts,
+/// because its data is on that disk and that is the whole question. One still
 /// rebuilding does not, and neither does a record left behind on a disk a roll
 /// destroyed. The first version counted both, and on the night it shipped it
 /// reported two volumes as spanning both machines on the strength of replicas

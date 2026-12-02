@@ -8,8 +8,8 @@
 //!
 //! WHY THIS IS A SEPARATE MODULE FROM `provision`. The provisioner's job is to
 //! build a cluster. It must not be the thing that decides whether its own
-//! output is healthy — a provisioner with a wrong idea of "healthy" would
-//! happily validate itself. The tool being proven and the tool doing the
+//! output is healthy: a provisioner with a wrong idea of "healthy" would
+//! validate itself. The tool being proven and the tool doing the
 //! proving are different code; they share only primitives (`node_ssh`, the
 //! readiness poll, the fleet shape).
 //!
@@ -45,7 +45,7 @@ pub struct Gate<'a> {
 }
 
 /// The arguments a local kubectl runs with: ALWAYS the break-glass context
-/// first. Never the operator's current context — `brad` is read-only
+/// first. Never the operator's current context: `brad` is read-only
 /// (ADR-071) and forbidden `/healthz/etcd`, which made the etcd probe report
 /// every node "not serving" on a healthy cluster and would have halted the
 /// roll after one node (bug-171). `refresh_client_access` writes this
@@ -121,8 +121,8 @@ impl<'a> Gate<'a> {
     /// kubectl against the cluster via the bootstrap node's `k0s kubectl`.
     ///
     /// Deliberately not a local kubectl: after a wipe there is no local
-    /// kubeconfig, and a stale one points at a node that no longer exists —
-    /// depending on one would make the gate fail for reasons unrelated to
+    /// kubeconfig, and a stale one points at a node that no longer exists,
+    /// and depending on one would make the gate fail for reasons unrelated to
     /// whether the cluster rebuilt correctly.
     pub fn kubectl(&self, args: &str) -> Output {
         provision::node_ssh(
@@ -211,8 +211,8 @@ impl<'a> Gate<'a> {
         results.iter().all(|(_, ok)| *ok)
     }
 
-    /// Every node site.yml declares is registered and Ready — so a node that
-    /// silently never joined is a failure, not a smaller healthy cluster.
+    /// Every node site.yml declares is registered and Ready, so a node that
+    /// never joined is a failure, not a smaller healthy cluster.
     fn check_nodes(&self) -> bool {
         match provision::wait_for_nodes_ready(
             &self.cfg.admin_user,
@@ -229,7 +229,7 @@ impl<'a> Gate<'a> {
         }
     }
 
-    /// None when the API can't be reached or parsed — transient during a
+    /// None when the API can't be reached or parsed: transient during a
     /// rebuild, not a failure. Callers keep polling.
     fn unhealthy_pods(&self) -> Option<Vec<String>> {
         let mut bad = Vec::new();
@@ -280,7 +280,7 @@ impl<'a> Gate<'a> {
     /// Resolve an in-cluster name from INSIDE a pod: the path real workloads
     /// use, so it exercises CoreDNS plus the CNI and kube-proxy together.
     ///
-    /// Fire-and-forget, then assert on the pod's TERMINAL PHASE — never
+    /// Fire-and-forget, then assert on the pod's TERMINAL PHASE, never
     /// `run -i --rm`, which streams logs through konnectivity and produced a
     /// false failure on a cluster whose DNS was fine. nslookup exits non-zero
     /// on failure, so phase == Succeeded IS the assertion.
@@ -316,7 +316,7 @@ impl<'a> Gate<'a> {
         if resolved {
             println!("  kubernetes.default.svc.cluster.local resolved");
         } else {
-            // Best-effort evidence only — an unavailable log never becomes
+            // Best-effort evidence only: an unavailable log never becomes
             // the verdict.
             let logs = self.kubectl(&format!("logs {pod}"));
             let raw = if logs.stdout.is_empty() {
@@ -425,7 +425,7 @@ impl<'a> Gate<'a> {
         false
     }
 
-    /// Every API server must reach the pod network — not just one (ADR-044).
+    /// Every API server must reach the pod network, not just one (ADR-044).
     /// The VIP round-robins, so each controller is addressed DIRECTLY. Reading
     /// a pod's logs is the cheapest operation that crosses the tunnel.
     fn check_apiserver_tunnel(&self) -> bool {
@@ -734,8 +734,8 @@ impl<'a> Gate<'a> {
     ///
     /// A separate check from the hypervisor label rather than a second key in
     /// it: the two fail for different reasons and are fixed by different people.
-    /// A node missing this one still schedules every pod correctly — the spread
-    /// constraints use the custom label — and loses only the guarantee that its
+    /// A node missing this one still schedules every pod correctly (the spread
+    /// constraints use the custom label) and loses only the guarantee that its
     /// volumes span both machines. That failure is silent everywhere else, which
     /// is why it gets its own line here.
     fn check_zone_labels(&self) -> bool {
@@ -836,7 +836,7 @@ impl<'a> Gate<'a> {
     pub fn fingerprint(&self) -> Result<Value> {
         let nodes: Value = serde_json::from_str(&self.kubectl("get nodes -o json").stdout)
             .context("could not read the node list from the bootstrap node")?;
-        // Which VM sits on which hypervisor — a cluster that came back with
+        // Which VM sits on which hypervisor: a cluster that came back with
         // nodes on the wrong hosts would still look healthy to kubectl.
         let placement: BTreeMap<String, String> = self
             .fleet
@@ -854,7 +854,7 @@ impl<'a> Gate<'a> {
                 }
             }
         }
-        // Platform state — the set of Kustomizations and the source URL, NOT
+        // Platform state: the set of Kustomizations and the source URL, NOT
         // the applied revision: that is the artifact digest, which changes on
         // every push of the config repo.
         let kustomizations = parse(&self.kubectl("get kustomization -A -o json"));
@@ -884,7 +884,7 @@ impl<'a> Gate<'a> {
     /// Block until etcd membership matches AND every API server's etcd is
     /// serving. Kubernetes health passes while etcd is mid-election; a roll
     /// that continues on that basis removes a second member from a cluster
-    /// that has not absorbed the first removal — how the first unattended
+    /// that has not absorbed the first removal. That is how the first unattended
     /// roll broke.
     fn wait_etcd_healthy(&self, expected: &[String], timeout: u64) -> bool {
         let want: BTreeSet<String> = expected.iter().cloned().collect();
@@ -965,7 +965,7 @@ impl<'a> Gate<'a> {
     /// Block until every Longhorn volume is healthy and nothing is
     /// rebuilding. No-op when Longhorn is not installed. Replacing the next
     /// node while replicas are rebuilding can drop a volume below replica
-    /// quorum — on a two-replica volume that is data loss, not degradation.
+    /// quorum, and on a two-replica volume that is data loss, not degradation.
     fn wait_longhorn_healthy(&self, timeout: u64) -> bool {
         if !local_kubectl(&["get", "crd", "volumes.longhorn.io"]).ok() {
             return true;
@@ -1036,7 +1036,7 @@ impl<'a> Gate<'a> {
     ///
     /// FAILS CLOSED. The first version answered "nothing would be orphaned"
     /// whenever the query failed, so a kubectl hiccup at the wrong moment was
-    /// indistinguishable from a clean bill of health — on the one check whose
+    /// indistinguishable from a clean bill of health, on the one check whose
     /// whole job is to stop data loss. Now an unreadable answer is an `Err`,
     /// and the caller refuses to destroy the node.
     fn volumes_orphaned_by(&self, node: &str) -> Result<Vec<String>> {
@@ -1063,8 +1063,8 @@ impl<'a> Gate<'a> {
         r.ok().then(|| r.stdout.trim().to_string())
     }
 
-    /// Replace nodes ONE AT A TIME onto the currently-pinned Kairos image —
-    /// the node patching story, since the node OS is immutable and the only
+    /// Replace nodes ONE AT A TIME onto the currently-pinned Kairos image.
+    /// This is the node patching story, since the node OS is immutable and the only
     /// way to patch one is to replace it. Strictly one at a time: 5 nodes
     /// tolerate two down, but that leaves zero margin for a surprise inside
     /// the window. Cluster health is re-verified between every node.
@@ -1073,7 +1073,7 @@ impl<'a> Gate<'a> {
     /// The lock is a ConfigMap in `kube-system`, created with `kubectl create`,
     /// which is atomic: of two rolls started at once, exactly one gets it. It
     /// lives in the CLUSTER, not on the host running the roll, because the roll
-    /// that must be stopped may have been started from the other hypervisor —
+    /// that must be stopped may have been started from the other hypervisor,
     /// which is what happened on 2026-10-23 (bug-205): s2-vm1 was destroyed
     /// while s1-vm3's roll was still waiting on Longhorn, and wanderer-db fell to
     /// one copy.
@@ -1190,7 +1190,7 @@ impl<'a> Gate<'a> {
                 );
                 return false;
             }
-            // A join token must be minted from something STILL RUNNING —
+            // A join token must be minted from something STILL RUNNING,
             // never from the node being replaced.
             let Some((donor_host, donor_vm)) = self
                 .all_vms()
@@ -1210,7 +1210,7 @@ impl<'a> Gate<'a> {
 
             // FETCH THE PINNED IMAGE FIRST. Without this the roll rebuilds
             // from whatever ISO is already on the hypervisor and reports the
-            // fleet as updated when it is not — which happened (v4.2.0 roll
+            // fleet as updated when it is not. That happened (v4.2.0 roll
             // came back on v4.1.2). Checksum-gated, so a no-op when correct.
             if let Err(e) = provision::ensure_kairos_iso(host, self.cfg) {
                 println!(
@@ -1221,7 +1221,7 @@ impl<'a> Gate<'a> {
             }
             // NEVER destroy a volume's last healthy replica (bug-158). Longhorn
             // rebuilds nothing for a detached volume, so across same-name
-            // replacements one can erode to a single replica — on this node.
+            // replacements one can erode to a single replica on this node.
             let doomed = match self.volumes_orphaned_by(&vm.name) {
                 Ok(d) => d,
                 Err(e) => {
@@ -1240,7 +1240,7 @@ impl<'a> Gate<'a> {
                 return false;
             }
             // DRAIN FIRST (bug-203). The roll used to power the VM off with its
-            // pods still running: donetick and PocketBase — SQLite both — were
+            // pods still running: donetick and PocketBase (SQLite both) were
             // killed mid-write, and Kubernetes only rescheduled them once the
             // Node object was deleted afterwards. Measured on 2026-10-23: about a
             // minute per app per node, and nothing alerted. A drain lets them stop

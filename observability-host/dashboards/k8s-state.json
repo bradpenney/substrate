@@ -19,7 +19,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "CronJobs \u2014 the pillar that was missing",
+      "title": "CronJobs: the pillar that was missing",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -93,7 +93,7 @@
           }
         ]
       },
-      "description": "THE PANEL THIS DASHBOARD EXISTS FOR. On 2026-09-09 two backup CronJobs were found broken by hand: wanderer-backup had NEVER succeeded since deployment, and donetick-backup had been deadlocked for 42 hours under concurrencyPolicy: Forbid, where a hung job blocks every successor permanently. trails.bradpenney.io returned 200 throughout both. No HTTP probe can see this; nothing in the fleet could report it until kube-state-metrics was deployed (ADR-155).\n\nAmber at ~25h, red at 48h \u2014 sized for daily schedules. A cell that is red and CLIMBING is a job that will never recover on its own."
+      "description": "THE PANEL THIS DASHBOARD EXISTS FOR. On 2026-09-09 two backup CronJobs were found broken by hand: wanderer-backup had NEVER succeeded since deployment, and donetick-backup had been deadlocked for 42 hours under concurrencyPolicy: Forbid, where a hung job blocks every successor permanently. trails.bradpenney.io returned 200 throughout both. No HTTP probe can see this; nothing in the fleet could report it until kube-state-metrics was deployed (ADR-155).\n\nAmber at ~25h, red at 48h, sized for daily schedules. A cell that is red and CLIMBING is a job that will never recover on its own."
     },
     {
       "type": "timeseries",
@@ -325,7 +325,7 @@
     },
     {
       "type": "row",
-      "title": "Storage \u2014 two sources, because neither sees everything",
+      "title": "Storage: two sources, because neither sees everything",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -337,7 +337,7 @@
     },
     {
       "type": "timeseries",
-      "title": "PVC used % (kubelet \u2014 MOUNTED volumes only)",
+      "title": "PVC used % (kubelet, MOUNTED volumes only)",
       "datasource": {
         "type": "prometheus",
         "uid": "victoriametrics"
@@ -385,7 +385,7 @@
           "sort": "desc"
         }
       },
-      "description": "Feeds the pvc-nearly-full alert (>75% for 15m).\n\n\u26a0\ufe0f BLIND SPOT, stated rather than discovered later: kubelet reports a volume only while a pod on that node has it MOUNTED. A PVC used by a short-lived CronJob is absent between runs \u2014 measured 2026-09-10, four PVCs existed and three had series. The Longhorn panel beside this one is what covers that gap."
+      "description": "Feeds the pvc-nearly-full alert (>75% for 15m).\n\n\u26a0\ufe0f BLIND SPOT, stated rather than discovered later: kubelet reports a volume only while a pod on that node has it MOUNTED. A PVC used by a short-lived CronJob is absent between runs (measured 2026-09-10: four PVCs existed and three had series). The Longhorn panel beside this one is what covers that gap."
     },
     {
       "type": "timeseries",
@@ -446,7 +446,7 @@
           "sort": "desc"
         }
       },
-      "description": "Longhorn reports the underlying disks and every volume it manages regardless of whether anything has it mounted \u2014 the half kubelet cannot see. volume_robustness: 0=unknown 1=healthy 2=degraded 3=faulted."
+      "description": "Longhorn reports the underlying disks and every volume it manages regardless of whether anything has it mounted: the half kubelet cannot see. volume_robustness: 0=unknown 1=healthy 2=degraded 3=faulted."
     },
     {
       "type": "row",
@@ -569,5 +569,5 @@
       "description": "The placement-gate failure made visible. server2 has carried 40 of 47 scheduled pods on 4.6 GiB allocatable while server1 sat nearly empty on 34.5 GiB (ADR-137/142)."
     }
   ],
-  "description": "Object STATE \u2014 what the cluster INTENDS versus what it has. cadvisor reports usage and the kubelet reports volumes; neither can say a CronJob last succeeded three days ago, which is how two broken backups went unnoticed. Requires kube-state-metrics. Built 2026-09-10."
+  "description": "Object STATE: what the cluster INTENDS versus what it has. cadvisor reports usage and the kubelet reports volumes; neither can say a CronJob last succeeded three days ago, which is how two broken backups went unnoticed. Requires kube-state-metrics. Built 2026-09-10."
 }
