@@ -64,6 +64,7 @@ pub const EXPECTED_POLICIES: &[&str] = &[
     "require-pss-labels",
     "workload-hygiene",
     "pss-loosening-is-platform-only", // ADR-212
+    "client-cert-lifetime",           // ADR-214
 ];
 
 /// What a check produced. Mirrors the Python's two module-level lists.
@@ -618,6 +619,66 @@ pub fn check_no_standing_grant(binding: Option<&Value>, now_unix: i64, r: &mut R
         ));
     } else {
         r.note(format!("jit grant: outstanding, expires {exp}"));
+    }
+}
+
+/// The standing `jit-admins` binding must bind the group and nothing else.
+///
+/// Since ADR-214 a grant is a certificate in the `jit-admins` group, and this
+/// binding gives that group `platform-admin`. It is safe to leave standing only
+/// while it names the group alone: a User or ServiceAccount added to it is
+/// standing admin, which is the one thing just-in-time access exists to
+/// prevent. A binding to any role but `platform-admin` is a grant widened (or
+/// broken) without a decision.
+///
+/// `binding` is None when it does not exist: grants cannot be used, which is a
+/// failure of the access path, not of security, so it is a note.
+pub fn check_jit_group_binding(binding: Option<&Value>, r: &mut Report) {
+    let Some(b) = binding else {
+        r.note("jit-admins binding: absent, so no grant can be used");
+        return;
+    };
+    let subjects: Vec<(String, String)> = b
+        .get("subjects")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|x| {
+                    (
+                        x.get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        x.get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let role = b
+        .pointer("/roleRef/name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let group_only = subjects == [("Group".to_string(), "jit-admins".to_string())];
+    if !group_only {
+        let shown: Vec<String> = subjects.iter().map(|(k, n)| format!("{k}/{n}")).collect();
+        r.fail(format!(
+            "the jit-admins binding names {} -- anything but Group/jit-admins is standing admin",
+            if shown.is_empty() {
+                "nothing".to_string()
+            } else {
+                shown.join(", ")
+            }
+        ));
+    } else if role != "platform-admin" {
+        r.fail(format!(
+            "the jit-admins binding grants {role:?}, not platform-admin"
+        ));
+    } else {
+        r.note("jit-admins binding: the group only, to platform-admin");
     }
 }
 

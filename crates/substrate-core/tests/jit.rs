@@ -146,12 +146,44 @@ fn blank_lines_in_the_existing_log_are_not_counted_as_entries() {
 fn a_grant_longer_than_a_working_day_is_refused() {
     // Not time-boxed in any meaningful sense.
     assert!(validate_minutes(481).is_err());
+    assert!(validate_minutes(9).is_err());
     assert!(validate_minutes(0).is_err());
     assert!(validate_minutes(-5).is_err());
 }
 
 #[test]
 fn the_boundaries_of_the_grant_window_are_inclusive() {
-    assert_eq!(validate_minutes(1), Ok(1));
+    // Ten, not one: the CSR API refuses expirationSeconds below 600.
+    assert_eq!(validate_minutes(10), Ok(10));
     assert_eq!(validate_minutes(480), Ok(480));
+}
+
+// ─────────────────────────────────────────────── the credential's expiry
+
+#[test]
+fn a_certificate_that_outlives_its_window_is_refused() {
+    let issued = 1_000_000;
+    // A signer that ignored expirationSeconds and issued for a year.
+    assert!(!honours_window(issued, 60, issued + 365 * 86_400));
+    // Exactly the window, and the window plus the signer's rounding, are fine.
+    assert!(honours_window(issued, 60, issued + 3_600));
+    assert!(honours_window(
+        issued,
+        60,
+        issued + 3_600 + SIGNER_SLACK_SECS
+    ));
+    assert!(!honours_window(
+        issued,
+        60,
+        issued + 3_600 + SIGNER_SLACK_SECS + 1
+    ));
+}
+
+#[test]
+fn cert_facts_reads_the_common_name_and_the_end_of_validity() {
+    let pem = golden("../client_cert/expiry-test.crt");
+    let (cn, not_after) = cert_facts(&pem).expect("parses");
+    assert_eq!(cn, "expiry-test");
+    // notAfter=Dec  3 00:19:43 2026 GMT, issued by k0s's signer for 600 s.
+    assert_eq!(not_after, 1_796_257_183);
 }

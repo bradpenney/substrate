@@ -4,10 +4,18 @@
 //! Read-only access is permanent and unremarkable. Write access is an event:
 //! you ask for it, it is recorded, and it goes away on its own.
 //!
-//! Kubernetes has no TTL on a ClusterRoleBinding, so the expiry lives in an
-//! annotation and the `jit-reaper` CronJob enforces it every two minutes. The
-//! reaper also deletes any grant with NO expiry annotation, so a binding made
-//! by hand cannot quietly become permanent.
+//! THE EXPIRY LIVES IN THE CREDENTIAL (ADR-214). A grant is a client
+//! certificate in the group [`GROUP`], which a standing ClusterRoleBinding in
+//! the config repo binds to `platform-admin`. The certificate is requested
+//! through the CSR API with `expirationSeconds`, so when the window ends the
+//! API server refuses it, whether or not anything is running.
+//!
+//! Until ADR-214 the grant was a ClusterRoleBinding whose expiry was an
+//! annotation, enforced by the `jit-reaper` CronJob every two minutes. That is
+//! a control that fails open: a stuck reaper leaves the grant in place, and
+//! nothing about the grant looks wrong (ADR-065). The binding path is still
+//! READ by `status`, `revoke` and the posture check, so a grant made the old
+//! way is still reported and removed.
 //!
 //! ── WHY THIS PORT IS SHAPED DIFFERENTLY FROM `posture` ───────────────────────
 //! posture-check is READ-ONLY, so both implementations could be run against the
@@ -27,6 +35,12 @@ use std::collections::BTreeMap;
 use std::io;
 
 pub const BINDING: &str = "jit-platform-admin";
+/// The group a grant certificate carries. Bound to `platform-admin` by a
+/// standing ClusterRoleBinding of the same name; holds nothing without a
+/// certificate, and only break-glass can approve one (ADR-071).
+pub const GROUP: &str = "jit-admins";
+/// The kubectl context a grant installs and switches to.
+pub const CONTEXT: &str = "jit";
 pub const ANNOTATION: &str = "jit.bradpenney.io/expires-at";
 pub const AUDIT_MAX_ENTRIES: usize = 200;
 
@@ -166,11 +180,47 @@ pub enum WindowError {
     OutOfRange,
 }
 
-/// A grant longer than a working day is not time-boxed in any meaningful sense.
+/// The window, in minutes: at least ten, at most a working day.
+///
+/// Ten is the floor because the CSR API refuses `expirationSeconds` below
+/// 600. A grant longer than a working day is not time-boxed in any meaningful
+/// sense.
 pub fn validate_minutes(minutes: i64) -> Result<i64, WindowError> {
-    if (1..=480).contains(&minutes) {
+    if (10..=480).contains(&minutes) {
         Ok(minutes)
     } else {
         Err(WindowError::OutOfRange)
     }
+}
+
+/// The Common Name and the end of validity (unix seconds) of a PEM certificate.
+///
+/// The end of validity is the grant's real expiry: it is what the API server
+/// enforces, so it is what `status` reports, rather than the window that was
+/// asked for.
+pub fn cert_facts(pem: &str) -> anyhow::Result<(String, i64)> {
+    use x509_cert::der::DecodePem as _;
+    let cert = x509_cert::Certificate::from_pem(pem.as_bytes())
+        .map_err(|e| anyhow::anyhow!("not a PEM certificate: {e}"))?;
+    let tbs = cert.tbs_certificate();
+    let not_after = tbs.validity().not_after.to_unix_duration().as_secs() as i64;
+    let subject = tbs.subject().to_string();
+    let cn = subject
+        .split(',')
+        .find_map(|rdn| rdn.trim().strip_prefix("CN="))
+        .unwrap_or("")
+        .to_string();
+    Ok((cn, not_after))
+}
+
+/// The longest a signer may stretch a requested window before the grant is
+/// refused: a certificate cannot be revoked, so one that outlives its request
+/// is not installed. A minute covers the signer rounding.
+pub const SIGNER_SLACK_SECS: i64 = 60;
+
+/// Whether an issued certificate's end of validity honours the requested
+/// window. A signer that ignores `expirationSeconds` issues for its own
+/// maximum (a year upstream), and that certificate must never be used.
+pub fn honours_window(issued_unix: i64, minutes: i64, not_after_unix: i64) -> bool {
+    not_after_unix <= issued_unix + minutes * 60 + SIGNER_SLACK_SECS
 }

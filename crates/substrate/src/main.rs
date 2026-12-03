@@ -259,9 +259,9 @@ fn posture_check(repo: &std::path::Path, args: PostureCheckArgs) -> Result<()> {
     use substrate_core::posture::{
         Report, check_admission_policies, check_backups_fresh, check_cluster_admin,
         check_credentials, check_default_deny, check_failed_units, check_firewall_restrictions,
-        check_flux, check_no_standing_grant, check_origin_lock, check_peer_units,
-        check_pod_security, check_pod_security_version, check_replicas_span_hypervisors,
-        check_selinux, check_source_verified,
+        check_flux, check_jit_group_binding, check_no_standing_grant, check_origin_lock,
+        check_peer_units, check_pod_security, check_pod_security_version,
+        check_replicas_span_hypervisors, check_selinux, check_source_verified,
     };
 
     let context = std::env::var("POSTURE_CONTEXT").unwrap_or_else(|_| "brad".into());
@@ -391,6 +391,9 @@ fn posture_check(repo: &std::path::Path, args: PostureCheckArgs) -> Result<()> {
     )
     .ok();
     check_no_standing_grant(jit.as_ref(), unix_now(), &mut r);
+    // Same reason as above: "not found" is a state to report, not a kubectl failure.
+    let jit_group = kubectl_json(&context, &["get", "clusterrolebinding", "jit-admins"]).ok();
+    check_jit_group_binding(jit_group.as_ref(), &mut r);
     check_failed_units(&gather_systemd(), &mut r);
     if let Some(o) = &ocirepo {
         check_source_verified(o, &mut r);

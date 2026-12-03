@@ -363,11 +363,13 @@ fn a_binding_downgraded_from_Deny_to_Warn_is_caught() {
         {"metadata": {"name": "require-pss-labels"}},
         {"metadata": {"name": "workload-hygiene"}},
         {"metadata": {"name": "pss-loosening-is-platform-only"}},
+        {"metadata": {"name": "client-cert-lifetime"}},
     ]});
     let bind = json!({"items": [
         {"spec": {"policyName": "require-pss-labels", "validationActions": ["Warn"]}},
         {"spec": {"policyName": "workload-hygiene", "validationActions": ["Warn"]}},
         {"spec": {"policyName": "pss-loosening-is-platform-only", "validationActions": ["Warn"]}},
+        {"spec": {"policyName": "client-cert-lifetime", "validationActions": ["Warn"]}},
     ]});
     let mut r = Report::default();
     check_admission_policies(&pol, &bind, &mut r);
@@ -387,7 +389,9 @@ fn a_missing_policy_is_named() {
     check_admission_policies(&pol, &bind, &mut r);
     assert_eq!(
         r.failures,
-        vec!["admission policies MISSING: pss-loosening-is-platform-only, workload-hygiene"]
+        vec![
+            "admission policies MISSING: client-cert-lifetime, pss-loosening-is-platform-only, workload-hygiene"
+        ]
     );
     assert!(
         r.notes.is_empty(),
@@ -401,16 +405,18 @@ fn all_present_and_denying_produces_the_note() {
         {"metadata": {"name": "require-pss-labels"}},
         {"metadata": {"name": "workload-hygiene"}},
         {"metadata": {"name": "pss-loosening-is-platform-only"}},
+        {"metadata": {"name": "client-cert-lifetime"}},
     ]});
     let bind = json!({"items": [
         {"spec": {"policyName": "require-pss-labels", "validationActions": ["Deny"]}},
         {"spec": {"policyName": "workload-hygiene", "validationActions": ["Deny", "Audit"]}},
         {"spec": {"policyName": "pss-loosening-is-platform-only", "validationActions": ["Deny"]}},
+        {"spec": {"policyName": "client-cert-lifetime", "validationActions": ["Deny"]}},
     ]});
     let mut r = Report::default();
     check_admission_policies(&pol, &bind, &mut r);
     assert!(r.failures.is_empty());
-    assert_eq!(r.notes, vec!["admission: 3 policies, 3 enforcing Deny"]);
+    assert_eq!(r.notes, vec!["admission: 4 policies, 4 enforcing Deny"]);
 }
 
 // ───────────────────────────────────────────────────────── robustness
@@ -649,6 +655,69 @@ fn an_unparseable_expiry_is_never_treated_as_healthy() {
 }
 
 // ─────────────────────────────────────────────────────── host units
+
+// ───────────────────────────────────── the standing jit-admins binding (ADR-214)
+
+fn jit_group(subjects: serde_json::Value, role: &str) -> serde_json::Value {
+    json!({"metadata": {"name": "jit-admins"}, "subjects": subjects,
+           "roleRef": {"kind": "ClusterRole", "name": role}})
+}
+
+#[test]
+fn the_jit_group_binding_holds_when_it_names_the_group_alone() {
+    let b = jit_group(
+        json!([{"kind": "Group", "name": "jit-admins"}]),
+        "platform-admin",
+    );
+    let mut r = Report::default();
+    check_jit_group_binding(Some(&b), &mut r);
+    assert!(r.failures.is_empty());
+    assert_eq!(
+        r.notes,
+        vec!["jit-admins binding: the group only, to platform-admin"]
+    );
+}
+
+#[test]
+fn a_person_added_to_the_jit_group_binding_is_standing_admin() {
+    let b = jit_group(
+        json!([{"kind": "Group", "name": "jit-admins"}, {"kind": "User", "name": "brad"}]),
+        "platform-admin",
+    );
+    let mut r = Report::default();
+    check_jit_group_binding(Some(&b), &mut r);
+    assert_eq!(
+        r.failures,
+        vec![
+            "the jit-admins binding names Group/jit-admins, User/brad -- anything but Group/jit-admins is standing admin"
+        ]
+    );
+}
+
+#[test]
+fn the_jit_group_binding_widened_to_another_role_fails() {
+    let b = jit_group(
+        json!([{"kind": "Group", "name": "jit-admins"}]),
+        "cluster-admin",
+    );
+    let mut r = Report::default();
+    check_jit_group_binding(Some(&b), &mut r);
+    assert_eq!(
+        r.failures,
+        vec!["the jit-admins binding grants \"cluster-admin\", not platform-admin"]
+    );
+}
+
+#[test]
+fn no_jit_group_binding_is_a_note_not_a_failure() {
+    let mut r = Report::default();
+    check_jit_group_binding(None, &mut r);
+    assert!(r.failures.is_empty());
+    assert_eq!(
+        r.notes,
+        vec!["jit-admins binding: absent, so no grant can be used"]
+    );
+}
 
 use substrate_core::posture::SystemdState;
 
