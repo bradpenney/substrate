@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(
             stale_disk(&n),
             Some(StaleDisk {
-                key: "disk-1789399045".into(),
+                key: "disk-1789399045".into(), // gitleaks:allow (a Longhorn disk name)
                 storage_reserved: 12_884_901_888
             })
         );
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(
             stale_disk(&n),
             Some(StaleDisk {
-                key: "disk-1795978613".into(),
+                key: "disk-1795978613".into(), // gitleaks:allow (a Longhorn disk name)
                 storage_reserved: 63_072_468_172
             })
         );

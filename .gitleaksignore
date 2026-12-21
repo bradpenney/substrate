@@ -2,5 +2,9 @@
 # everything else. A unit test asserting a Longhorn disk name, "disk-<number>",
 # matched generic-api-key because the field is called `key`.
 48976f012d871aac60aec1551ef7d35459e04c2f:crates/substrate-core/src/longhorn.rs:generic-api-key:232
-# The same false positive for the v1.13.1 fixture (bug-279), 2026-12-21.
+# The same false positive for the v1.13.1 fixture (bug-279), 2026-12-21: once
+# for the PR commit and once for its squash on main, because a fingerprint names
+# the commit. Both lines now carry an inline gitleaks:allow, so a later squash
+# or a move does not need another entry here.
 5e8e35692f7222033bf8f02286295e8ccb4fcbc1:crates/substrate-core/src/longhorn.rs:generic-api-key:476
+49d1be62aff99db543d0a9b3638ca15d001a4728:crates/substrate-core/src/longhorn.rs:generic-api-key:476
