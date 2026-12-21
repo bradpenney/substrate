@@ -2,3 +2,5 @@
 # everything else. A unit test asserting a Longhorn disk name, "disk-<number>",
 # matched generic-api-key because the field is called `key`.
 48976f012d871aac60aec1551ef7d35459e04c2f:crates/substrate-core/src/longhorn.rs:generic-api-key:232
+# The same false positive for the v1.13.1 fixture (bug-279), 2026-12-21.
+5e8e35692f7222033bf8f02286295e8ccb4fcbc1:crates/substrate-core/src/longhorn.rs:generic-api-key:476

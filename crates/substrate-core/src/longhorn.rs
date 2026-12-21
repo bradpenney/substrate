@@ -18,8 +18,16 @@ use serde_json::{Value, json};
 /// Where every node's Longhorn disk lives (the Kairos cloud-init mounts it).
 pub const DISK_PATH: &str = "/usr/local/longhorn";
 
-/// Longhorn's own words for a re-created node's disk: its node CR outlived
-/// the node, so the recorded UUID belongs to the disk that was destroyed.
+/// Longhorn's REASON for a re-created node's disk: its node CR outlived the
+/// node, so the recorded UUID belongs to the disk that was destroyed. Matched
+/// on the reason, not the message (bug-279): v1.13.1 reworded the message from
+/// "record diskUUID doesn't match the one on the disk" to "failed to find the
+/// disk config file while disk UUID ... is recorded", the roll stopped seeing
+/// its own case and halted after the first node. The reason did not change.
+pub const STALE_DISK_REASON: &str = "DiskFilesystemChanged";
+
+/// The pre-v1.13.1 wording, still accepted in case a condition arrives without
+/// a reason. Never the only test: prose is not an interface.
 pub const STALE_DISK_MARKER: &str = "diskUUID doesn't match";
 
 /// A disk entry that must be evicted, removed and re-added (bug-154).
@@ -46,9 +54,10 @@ pub fn stale_disk(node: &Value) -> Option<StaleDisk> {
                     .and_then(Value::as_array)
                     .is_some_and(|cs| {
                         cs.iter().any(|c| {
-                            c.get("message")
-                                .and_then(Value::as_str)
-                                .is_some_and(|m| m.contains(STALE_DISK_MARKER))
+                            c.get("reason").and_then(Value::as_str) == Some(STALE_DISK_REASON)
+                                || c.get("message")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|m| m.contains(STALE_DISK_MARKER))
                         })
                     })
             })
@@ -442,6 +451,46 @@ mod tests {
                 storage_reserved: 12_884_901_888
             })
         );
+    }
+
+    /// The live record from s1-vm1 on 2026-12-21, Longhorn v1.13.1 (bug-279):
+    /// new wording, same reason. The old match saw neither stale nor admitted.
+    fn stale_status_v1_13_1() -> Value {
+        json!({"disk-1795978613": {"conditions": [
+            {"type": "Ready", "status": "False", "reason": "DiskFilesystemChanged",
+             "message": "Disk disk-1795978613(/usr/local/longhorn) on node s1-vm1 is not ready: failed to find the disk config file while disk UUID 3f631b59-1c3b-44b0-b6c1-a68efa64532d is recorded"},
+            {"type": "Schedulable", "status": "False", "reason": "DiskNotReady",
+             "message": "Disk disk-1795978613 (/usr/local/longhorn) on the node s1-vm1 is not ready"}
+        ]}})
+    }
+
+    #[test]
+    fn stale_disk_is_recognised_by_reason_whatever_the_wording() {
+        let n = node(
+            json!({"disk-1795978613": {"path": DISK_PATH, "storageReserved": 63072468172u64}}),
+            stale_status_v1_13_1(),
+        );
+        assert_eq!(
+            stale_disk(&n),
+            Some(StaleDisk {
+                key: "disk-1795978613".into(),
+                storage_reserved: 63_072_468_172
+            })
+        );
+        assert!(!disk_admitted(&n));
+    }
+
+    #[test]
+    fn a_disk_merely_not_ready_is_not_stale() {
+        // DiskNotReady is what EVERY unready disk reports on Schedulable; only
+        // DiskFilesystemChanged means the record belongs to a destroyed disk.
+        let n = node(
+            json!({"default-disk": {"path": DISK_PATH, "storageReserved": 1}}),
+            json!({"default-disk": {"conditions": [
+                {"type": "Ready", "status": "False", "reason": "DiskNotReady", "message": "Disk default-disk is not ready"},
+                {"type": "Schedulable", "status": "False", "reason": "DiskNotReady"}]}}),
+        );
+        assert_eq!(stale_disk(&n), None);
     }
 
     #[test]
