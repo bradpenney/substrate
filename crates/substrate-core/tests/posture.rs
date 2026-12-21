@@ -1747,3 +1747,125 @@ fn a_replica_recorded_against_a_destroyed_disk_does_not_count() {
     check_replicas_span_hypervisors(&volumes, &replicas, &hv_nodes(), &lh(), &mut r);
     assert_eq!(r.failures.len(), 1, "{:?}", r);
 }
+
+// ───────────────────────────────────────────────── client certificates
+
+/// Both fixtures: CN=brad, notAfter 2027-03-15T00:00:00Z. jit.pem also carries
+/// O=jit-admins. Generated with openssl, fixed dates, keys discarded.
+const PLAIN_PEM: &str = include_str!("fixtures/client-certs/plain.pem");
+const JIT_PEM: &str = include_str!("fixtures/client-certs/jit.pem");
+const EXPIRES: i64 = 1_805_068_800; // 2027-03-15T00:00:00Z
+const DAY: i64 = 86_400;
+
+fn kubeconfig(users: &[(&str, &str)]) -> serde_json::Value {
+    use base64::Engine as _;
+    let users: Vec<_> = users
+        .iter()
+        .map(|(name, pem)| {
+            json!({"name": name, "user": {
+                "client-certificate-data": base64::engine::general_purpose::STANDARD.encode(pem),
+                "client-key-data": "UkVEQUNURUQ="
+            }})
+        })
+        .collect();
+    json!({"users": users})
+}
+
+fn judge(kc: &serde_json::Value, now: i64) -> Report {
+    let (certs, unreadable) = client_certs(kc);
+    let mut r = Report::default();
+    check_client_certs(&certs, &unreadable, now, &mut r);
+    r
+}
+
+#[test]
+fn a_certificate_is_read_for_its_CN_groups_and_expiry() {
+    let (certs, unreadable) =
+        client_certs(&kubeconfig(&[("brad", PLAIN_PEM), ("brad-jit", JIT_PEM)]));
+    assert!(unreadable.is_empty());
+    assert_eq!(certs[0].user, "brad");
+    assert!(certs[0].groups.is_empty());
+    assert_eq!(certs[0].not_after, EXPIRES);
+    assert_eq!(certs[1].groups, vec!["jit-admins".to_string()]);
+}
+
+#[test]
+fn a_certificate_with_more_than_two_weeks_left_holds() {
+    let r = judge(&kubeconfig(&[("brad", PLAIN_PEM)]), EXPIRES - 89 * DAY);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    assert_eq!(
+        r.notes,
+        vec!["client certificates: 1 watched, the first expires 2027-03-15 (89 days)"]
+    );
+}
+
+#[test]
+fn a_certificate_inside_two_weeks_is_a_finding_before_it_breaks_anything() {
+    let r = judge(&kubeconfig(&[("brad", PLAIN_PEM)]), EXPIRES - 13 * DAY);
+    assert_eq!(
+        r.failures,
+        vec![
+            "client certificate brad (CN=brad) expires in 13 day(s), on 2027-03-15: renew with `substrate client-cert brad`"
+        ]
+    );
+    assert!(r.notes.is_empty());
+}
+
+#[test]
+fn exactly_fourteen_days_left_still_holds() {
+    let r = judge(&kubeconfig(&[("brad", PLAIN_PEM)]), EXPIRES - 14 * DAY);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+}
+
+#[test]
+fn an_EXPIRED_certificate_says_so() {
+    let r = judge(&kubeconfig(&[("brad", PLAIN_PEM)]), EXPIRES + DAY);
+    assert_eq!(
+        r.failures,
+        vec![
+            "client certificate brad (CN=brad) EXPIRED on 2027-03-15: renew with `substrate client-cert brad`"
+        ]
+    );
+}
+
+#[test]
+fn an_expired_JIT_grant_is_the_grant_working_not_a_finding() {
+    let r = judge(
+        &kubeconfig(&[("brad", PLAIN_PEM), ("brad-jit", JIT_PEM)]),
+        EXPIRES + DAY - 100 * DAY,
+    );
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let r = judge(&kubeconfig(&[("brad-jit", JIT_PEM)]), EXPIRES + DAY);
+    assert_eq!(
+        r.failures,
+        vec!["client certificates: none found in this kubeconfig, so none is watched"],
+        "a kubeconfig holding only a JIT grant watches nothing, which must not pass silently"
+    );
+}
+
+#[test]
+fn an_unreadable_certificate_is_a_finding_not_a_skip() {
+    let kc = json!({"users": [
+        {"name": "broken", "user": {"client-certificate-data": "bm90IGEgY2VydA=="}},
+        {"name": "token-user", "user": {"token": "x"}}
+    ]});
+    let r = judge(&kc, EXPIRES - 50 * DAY);
+    assert_eq!(
+        r.failures,
+        vec![
+            "client certificate in kubeconfig user broken could not be read, so its expiry is unknown"
+        ]
+    );
+}
+
+#[test]
+fn the_soonest_of_several_is_the_one_reported() {
+    let r = judge(
+        &kubeconfig(&[("brad", PLAIN_PEM), ("hypervisor-update", PLAIN_PEM)]),
+        EXPIRES - 30 * DAY,
+    );
+    assert_eq!(
+        r.notes,
+        vec!["client certificates: 2 watched, the first expires 2027-03-15 (30 days)"]
+    );
+}

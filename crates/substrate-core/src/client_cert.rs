@@ -28,6 +28,61 @@ pub const FORBIDDEN_GROUPS: &[&str] = &["system:masters", "system:nodes", "syste
 /// certificates is a role able to mint itself a better one (ADR-071).
 pub const BREAK_GLASS_CONTEXT: &str = "break-glass";
 
+/// The cluster entry the new context should point at: one for the same API
+/// server as break-glass's, but not break-glass's own.
+///
+/// This runs under `break-glass`, whose wrapper deletes the `break-glass`
+/// context, user AND cluster entries when the command exits. Pointing the new
+/// context at that cluster entry (what `config view --minify` under
+/// `--context=break-glass` returned) left a valid certificate behind a context
+/// whose cluster no longer existed (bug-270).
+pub fn surviving_cluster(config: &serde_json::Value) -> Result<String> {
+    let arr = |k: &str| {
+        config
+            .get(k)
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let name = |v: &serde_json::Value| {
+        v.get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let contexts = arr("contexts");
+    let clusters = arr("clusters");
+    let bg_cluster = contexts
+        .iter()
+        .find(|c| name(c) == BREAK_GLASS_CONTEXT)
+        .and_then(|c| c.pointer("/context/cluster"))
+        .and_then(|c| c.as_str())
+        .with_context(|| {
+            format!("no `{BREAK_GLASS_CONTEXT}` context: run this under break-glass")
+        })?;
+    let server_of = |n: &str| {
+        clusters
+            .iter()
+            .find(|c| name(c) == n)
+            .and_then(|c| c.pointer("/cluster/server"))
+            .and_then(|s| s.as_str())
+            .map(str::to_string)
+    };
+    let server = server_of(bg_cluster)
+        .with_context(|| format!("cluster entry {bg_cluster} has no server"))?;
+    clusters
+        .iter()
+        .map(name)
+        .find(|n| n != bg_cluster && server_of(n).as_deref() == Some(server.as_str()))
+        .with_context(|| {
+            format!(
+                "no cluster entry for {server} besides {bg_cluster}, which break-glass removes on \
+                 exit. Add one first: kubectl config set-cluster local --server={server} \
+                 --certificate-authority=<ca.crt> --embed-certs"
+            )
+        })
+}
+
 fn kubectl(args: &[&str], input: Option<&str>) -> Result<String> {
     use std::io::Write as _;
     let mut cmd = std::process::Command::new("kubectl");
@@ -195,6 +250,12 @@ pub fn mint(req: &Request) -> Result<()> {
         print!("{csr_pem}");
         return Ok(());
     }
+    // Before anything is issued: a certificate that cannot be given a working
+    // context is a certificate that cannot be revoked and is of no use.
+    let full: serde_json::Value =
+        serde_json::from_str(&kubectl(&["config", "view", "-o", "json"], None)?)
+            .context("kubectl config view did not return JSON")?;
+    let cluster = surviving_cluster(&full)?;
     let csr_name = format!(
         "{}-{}",
         req.user,
@@ -269,25 +330,17 @@ pub fn mint(req: &Request) -> Result<()> {
     kubectl(&["delete", "csr", &csr_name], None)?;
 
     let ctx = req.context.unwrap_or(req.user);
-    let cluster = kubectl(
-        &[
-            "config",
-            "view",
-            "--minify",
-            "-o",
-            "jsonpath={.clusters[0].name}",
-        ],
-        None,
-    )?
-    .trim()
-    .to_string();
+    // The user entry is named after the CONTEXT, not the username. Two
+    // certificates for one user (brad on each hypervisor) used to share the
+    // entry `brad`, so issuing the second silently replaced the first
+    // (bug-270). With the default context the two names are the same.
     // set-credentials/set-context write the LOCAL kubeconfig; the context
     // prefix selects which entry is read, not who acts.
     kubectl(
         &[
             "config",
             "set-credentials",
-            req.user,
+            ctx,
             &format!("--client-certificate={}", crt_path.display()),
             &format!("--client-key={}", key_path.display()),
             "--embed-certs=true",
@@ -300,7 +353,7 @@ pub fn mint(req: &Request) -> Result<()> {
             "set-context",
             ctx,
             &format!("--cluster={cluster}"),
-            &format!("--user={}", req.user),
+            &format!("--user={ctx}"),
         ],
         None,
     )?;
@@ -336,6 +389,45 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A merged view as `break-glass` produces it: the user's own entries,
+    /// plus break-glass's context and cluster for the same API server.
+    fn merged(clusters: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "contexts": [
+                {"name": "brad", "context": {"cluster": "local", "user": "brad"}},
+                {"name": "break-glass", "context": {"cluster": "break-glass", "user": "break-glass"}}
+            ],
+            "clusters": clusters
+        })
+    }
+
+    #[test]
+    fn the_new_context_points_at_a_cluster_that_outlives_break_glass() {
+        let cfg = merged(serde_json::json!([
+            {"name": "break-glass", "cluster": {"server": "https://api:6443"}},
+            {"name": "other", "cluster": {"server": "https://elsewhere:6443"}},
+            {"name": "local", "cluster": {"server": "https://api:6443"}}
+        ]));
+        assert_eq!(surviving_cluster(&cfg).unwrap(), "local");
+    }
+
+    #[test]
+    fn only_the_break_glass_cluster_is_refused_before_anything_is_issued() {
+        let cfg = merged(serde_json::json!([
+            {"name": "break-glass", "cluster": {"server": "https://api:6443"}},
+            {"name": "other", "cluster": {"server": "https://elsewhere:6443"}}
+        ]));
+        let err = surviving_cluster(&cfg).unwrap_err().to_string();
+        assert!(err.contains("break-glass removes on exit"), "{err}");
+    }
+
+    #[test]
+    fn without_break_glass_it_says_how_to_run_it() {
+        let cfg = serde_json::json!({"contexts": [], "clusters": []});
+        let err = surviving_cluster(&cfg).unwrap_err().to_string();
+        assert!(err.contains("run this under break-glass"), "{err}");
+    }
 
     #[test]
     fn forbidden_groups_are_refused_before_anything_is_generated() {

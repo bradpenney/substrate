@@ -9,8 +9,8 @@
 # tag only says what was *asked* for.
 
 flux_operator:
-  version: v0.63.1
-  sha256: b7cc8b325c6b0e7e84b91e8042f68875d768753eef67f7c1fb2532e10c64e695
+  version: v0.64.1
+  sha256: f50d430723fd6ad930aa2853149cc565fdb3c76d5a6ca9beb9d7d1dff27b0bbf
   # Where the pinned asset comes from. {version} is substituted.
   url: https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/{version}/install.yaml
 
@@ -40,12 +40,12 @@ pod_security:
 # fleet onto a newer image (`gate.py roll`), so letting this pin go stale is a
 # standing security gap, not a tidiness issue.
 kairos:
-  version: v4.7.0
+  version: v4.9.3
   # The asset name encodes flavour + k0s version, so a bump may change more of
   # this string than just the tag — the bump bot resolves the real asset name
   # from the release rather than guessing.
-  iso_url: "https://github.com/kairos-io/kairos/releases/download/v4.7.0/kairos-hadron-v0.6.3-standard-amd64-generic-v4.7.0-k0sv1.37.2%2Bk0s.1.iso"
-  iso_sha256: "e39a05dddfcc08ad84883964799a8f83de3b418053ac13e34c1a2aad7f5b180a"
+  iso_url: "https://github.com/kairos-io/kairos/releases/download/v4.9.3/kairos-hadron-v0.6.3-standard-amd64-generic-v4.9.3-k0sv1.37.4%2Bk0s.0.iso"
+  iso_sha256: "8518cc08d06ded43825a34348a97f076d6d4c107faf376ebf959799d97350cba"
 
 # --- observability, host tier (ADR-098) --------------------------------------
 #
@@ -69,21 +69,21 @@ observability:
     install_as: node_exporter
 
   victoria_metrics:
-    version: v1.156.0
+    version: v1.159.0
     url: https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/{version}/victoria-metrics-linux-amd64-{version}.tar.gz
-    sha256: 54409ea381db0316f0bf6f242c718bc498085eb1eb37520b73526e6d86891601
+    sha256: 0c618112363f0e9e98969f344e3d8f478a523a8e040eb87c386d9d722806127f
     member: victoria-metrics-prod
     install_as: victoria-metrics-prod
 
   victoria_logs:
-    version: v1.53.0
+    version: v1.56.0
     url: https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/{version}/victoria-logs-linux-amd64-{version}.tar.gz
-    sha256: 55feba89713cafa952673f91b8b38e7701bb0290989263da671b47a0de16edd3
+    sha256: 6b6dd5d6a19ea0402d1919a5326061b17203612b6d393574c4458920d179a69f
     member: victoria-logs-prod
     install_as: victoria-logs-prod
 
   victoria_logs_datasource:
-    version: v0.34.0
+    version: v0.36.1
     # The Grafana datasource plugin for VictoriaLogs. THIRD-PARTY: Grafana does
     # not bundle it, so without it the provisioned VictoriaLogs datasource loads
     # as an unknown type and every log panel fails silently. That is what 1.5M
@@ -97,7 +97,7 @@ observability:
     # resistant. The published SHA-1 was verified to match, and the sha256 below
     # was then computed from that same reviewed artefact.
     url: https://github.com/VictoriaMetrics/victorialogs-datasource/releases/download/{version}/victoriametrics-logs-datasource-{version}.tar.gz
-    sha256: 72c7dbe4bc046f278670f6ab4c4b1518201037f35f534eff462f76fa6ef771be
+    sha256: df4348621321aa69f146c7d9583b740338eaef24a55f4fac9f9d1de03ee81cc8
     # A PLUGIN tree: installed into Grafana's data directory, not /usr/local,
     # because grafana.ini points `plugins` there and ProtectSystem=strict makes
     # /usr read-only to the service. Third shape after install_binary and
@@ -106,15 +106,15 @@ observability:
     install_to: /var/lib/grafana/plugins/victoriametrics-logs-datasource
 
   grafana:
-    version: v13.3.1
+    version: v13.3.3
     # NOT a GitHub release asset — Grafana publishes the tarball and its
     # checksum at dl.grafana.com, so that is where both come from. The version
     # appears twice because the tag carries a `v` and the filename does not.
-    url: https://dl.grafana.com/oss/release/grafana-13.3.1.linux-amd64.tar.gz
-    sha256: 6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531
+    url: https://dl.grafana.com/oss/release/grafana-13.3.3.linux-amd64.tar.gz
+    sha256: beb056a157a783d5adffeaa548174dbecd3c12af49c9e9a94d5a61be970c621c
     # A TREE, not a single binary (455 MB: bin/, conf/, public/). Installed by
     # the install_tree path, not install_binary — see ADR-102.
-    tree_root: grafana-13.3.1
+    tree_root: grafana-13.3.3
     install_to: /usr/local/share/grafana
 
 # cosign on every hypervisor: what install.sh verifies a substrate release

@@ -682,6 +682,188 @@ pub fn check_jit_group_binding(binding: Option<&Value>, r: &mut Report) {
     }
 }
 
+/// Days of warning before a client certificate expires.
+///
+/// Renewal takes minutes, but it needs break-glass, an Infisical login and
+/// sudo on both hypervisors, so it is a planned task, not a midnight one. Two
+/// weeks covers a holiday.
+pub const CERT_WARN_DAYS: i64 = 14;
+
+/// The group a just-in-time grant's certificate carries (ADR-214). Those
+/// expire within hours by design, and an expired one left in the kubeconfig
+/// is the grant working, not a finding.
+pub const JIT_GROUP: &str = "jit-admins";
+
+/// One client certificate from a kubeconfig, parsed before any judgement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientCert {
+    /// The kubeconfig user entry that holds it.
+    pub entry: String,
+    /// The certificate's CN: who the API server thinks it is.
+    pub user: String,
+    /// Its O values: the groups it carries.
+    pub groups: Vec<String>,
+    /// notAfter, as Unix seconds.
+    pub not_after: i64,
+}
+
+/// Every client certificate embedded in a kubeconfig (`kubectl config view
+/// --raw -o json`).
+///
+/// An entry whose certificate data does not decode is returned as an error
+/// string rather than skipped: a certificate this cannot read is one whose
+/// expiry nobody is watching.
+pub fn client_certs(kubeconfig: &Value) -> (Vec<ClientCert>, Vec<String>) {
+    use base64::Engine as _;
+    use x509_cert::der::Decode as _;
+    let mut certs = Vec::new();
+    let mut unreadable = Vec::new();
+    for u in items_at(kubeconfig, "users") {
+        let entry = u
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let Some(data) = u
+            .pointer("/user/client-certificate-data")
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let parsed = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .ok()
+            .and_then(|pem| String::from_utf8(pem).ok())
+            .and_then(|pem| pem_body(&pem))
+            .and_then(|der| x509_cert::Certificate::from_der(&der).ok());
+        let Some(cert) = parsed else {
+            unreadable.push(entry);
+            continue;
+        };
+        let tbs = cert.tbs_certificate();
+        let mut user = String::new();
+        let mut groups = Vec::new();
+        for rdn in tbs.subject().iter_rdn() {
+            for atv in rdn.iter() {
+                let Some(value) = atv_string(atv) else {
+                    continue;
+                };
+                match atv.oid.to_string().as_str() {
+                    "2.5.4.3" => user = value,
+                    "2.5.4.10" => groups.push(value),
+                    _ => {}
+                }
+            }
+        }
+        let not_after = i64::try_from(tbs.validity().not_after.to_unix_duration().as_secs())
+            .unwrap_or(i64::MAX);
+        certs.push(ClientCert {
+            entry,
+            user,
+            groups,
+            not_after,
+        });
+    }
+    (certs, unreadable)
+}
+
+fn items_at<'a>(d: &'a Value, key: &str) -> &'a [Value] {
+    d.get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn pem_body(pem: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let body: String = pem
+        .lines()
+        .skip_while(|l| !l.starts_with("-----BEGIN CERTIFICATE-----"))
+        .skip(1)
+        .take_while(|l| !l.starts_with("-----END"))
+        .collect();
+    base64::engine::general_purpose::STANDARD.decode(body).ok()
+}
+
+fn atv_string(atv: &x509_cert::attr::AttributeTypeAndValue) -> Option<String> {
+    use x509_cert::der::asn1::{PrintableStringRef, Utf8StringRef};
+    atv.value
+        .decode_as::<Utf8StringRef<'_>>()
+        .map(|s| s.as_str().to_string())
+        .or_else(|_| {
+            atv.value
+                .decode_as::<PrintableStringRef<'_>>()
+                .map(|s| s.as_str().to_string())
+        })
+        .ok()
+}
+
+/// No client certificate the platform relies on may be near its end.
+///
+/// Kubernetes client certificates cannot be revoked, so they are issued for 90
+/// days and renewed by hand. Nothing renewed them: on 2026-12-15 the identity
+/// this check logs in with had expired overnight, and every other line failed
+/// with the API server asking for credentials (bug-269). Expiry is a date
+/// known 90 days ahead; this turns it into a finding two weeks early.
+///
+/// Reads the kubeconfig of the user the check runs as. Certificates are issued
+/// from one hypervisor, so that host's kubeconfig holds every identity the
+/// platform's hosts use; a peer's holds only its own.
+pub fn check_client_certs(
+    certs: &[ClientCert],
+    unreadable: &[String],
+    now_unix: i64,
+    r: &mut Report,
+) {
+    for e in unreadable {
+        r.fail(format!(
+            "client certificate in kubeconfig user {e} could not be read, so its expiry is unknown"
+        ));
+    }
+    let watched: Vec<&ClientCert> = certs
+        .iter()
+        .filter(|c| !c.groups.iter().any(|g| g == JIT_GROUP))
+        .collect();
+    if watched.is_empty() {
+        if unreadable.is_empty() {
+            r.fail("client certificates: none found in this kubeconfig, so none is watched");
+        }
+        return;
+    }
+    let mut ok = true;
+    for c in &watched {
+        let days = (c.not_after - now_unix).div_euclid(86_400);
+        let date = fmt_date(c.not_after);
+        if c.not_after <= now_unix {
+            ok = false;
+            r.fail(format!(
+                "client certificate {} (CN={}) EXPIRED on {date}: renew with `substrate client-cert {}`",
+                c.entry, c.user, c.user
+            ));
+        } else if days < CERT_WARN_DAYS {
+            ok = false;
+            r.fail(format!(
+                "client certificate {} (CN={}) expires in {days} day(s), on {date}: renew with `substrate client-cert {}`",
+                c.entry, c.user, c.user
+            ));
+        }
+    }
+    if ok && unreadable.is_empty() {
+        let soonest = watched.iter().map(|c| c.not_after).min().unwrap_or(0);
+        r.note(format!(
+            "client certificates: {} watched, the first expires {} ({} days)",
+            watched.len(),
+            fmt_date(soonest),
+            (soonest - now_unix).div_euclid(86_400)
+        ));
+    }
+}
+
+fn fmt_date(unix: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(unix)
+        .map(|t| format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day()))
+        .unwrap_or_else(|_| unix.to_string())
+}
+
 /// Host units whose failure means something stopped protecting the cluster.
 ///
 /// Not an inventory of every timer: only the ones whose SILENCE is dangerous.

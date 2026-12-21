@@ -394,6 +394,17 @@ fn posture_check(repo: &std::path::Path, args: PostureCheckArgs) -> Result<()> {
     // Same reason as above: "not found" is a state to report, not a kubectl failure.
     let jit_group = kubectl_json(&context, &["get", "clusterrolebinding", "jit-admins"]).ok();
     check_jit_group_binding(jit_group.as_ref(), &mut r);
+    // The local kubeconfig, not the cluster: expiry is a property of the file
+    // the identities live in, and it must be readable when the API server is
+    // already refusing them (bug-269). --raw so the certificate data is there;
+    // the keys stay in this process.
+    match kubectl_json(&context, &["config", "view", "--raw"]) {
+        Ok(kc) => {
+            let (certs, unreadable) = substrate_core::posture::client_certs(&kc);
+            substrate_core::posture::check_client_certs(&certs, &unreadable, unix_now(), &mut r);
+        }
+        Err(e) => r.fail(format!("kubectl config view failed: {e}")),
+    }
     check_failed_units(&gather_systemd(), &mut r);
     if let Some(o) = &ocirepo {
         check_source_verified(o, &mut r);
